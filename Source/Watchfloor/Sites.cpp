@@ -1,4 +1,7 @@
 #include "Sites.h"
+#include "Engine/Texture2D.h"
+#include "Localities/SmokeMotion.h"
+#include "Localities/WakeMotion.h"
 #include "Misc/Compression.h"
 #include "Art/WatchArt.h"
 #include "GameFramework/Actor.h"
@@ -194,7 +197,7 @@ void Reef(const FBackdrop& W, FRandomStream& Dice, bool Cargo)
         }
         for(int J=0;J<5;++J)
         {
-            W.LoadModel(TEXT("hangar"),{Centre-140.+J*70.,119,0},180);
+            W.LoadModel(TEXT("reef_hangar"),{Centre-140.+J*70.,119,0},180);
             W.LoadModel(TEXT("floodlight"),{Centre-113.+J*70.,81,.04},-90);
         }
         W.LoadModel(TEXT("tower"),{206.,124,0});
@@ -253,7 +256,7 @@ void Reef(const FBackdrop& W, FRandomStream& Dice, bool Cargo)
     W.Box({-(Bays+.5)*Pitch,15,.12},{.31,59,.008},Red);
     for(int I=-2;I<=2;++I)
     {
-        W.LoadModel(TEXT("hangar"),{I*74.,151,0},180);
+        W.LoadModel(TEXT("reef_hangar"),{I*74.,151,0},180);
         W.LoadModel(TEXT("reef_office"),{I*80.,232,0});
         W.LoadModel(TEXT("floodlight"),{I*74.+29,84,.11},-90);
         if(I!=1) W.LoadModel(I<0?TEXT("delivery_tarp"):TEXT("delivery_box"),
@@ -642,9 +645,6 @@ void FixedDetails(FFlightWorld& W,const wf::Camera& C,const wf::J& Scene,FRandom
                 StationYaw(C.site)-FMath::RadiansToDegrees(.5));
         } else if(Kind=="truck" || Kind=="bus" || Kind=="vehicle" || Kind=="mines") {
             Park(W,P,O,Dice);
-        } else if(Kind=="cover" || O["covered"].b()) {
-            const double Yaw=O["heading"].n()-Heading(C.site);
-            W.Box(P+FVector(0,0,6),{Kind=="cover"?136.:195.,Kind=="cover"?14.:26.,5.},Surface(0x74745f),Yaw);
         } else if(Kind=="fill") {
             // Dredged material enters from the west. Separate fans of wet
             // aggregate taper into the lagoon on either side of the berm.
@@ -837,7 +837,7 @@ struct FContact
     FDragonRig Dragon;
     FReefAircraft Drone;
     FCabinLights Panes;
-    TWeakObjectPtr<UProceduralMeshComponent> Antenna;
+    TWeakObjectPtr<UProceduralMeshComponent> Antenna, Tow;
     FString Model;
     TWeakObjectPtr<UProceduralMeshComponent> Body;
     TWeakObjectPtr<UProceduralMeshComponent> Crests;
@@ -857,7 +857,7 @@ struct FContact
         Dragon=FDragonRig{};
         Drone=FReefAircraft{};
         Panes=FCabinLights{};
-        Antenna.Reset();
+        Antenna.Reset(); Tow.Reset();
         Body.Reset(); Crests.Reset(); Froth.Reset(); WakeSpeed=0.;
     }
 };
@@ -871,8 +871,11 @@ struct FContactLayer
 };
 TArray<FContactLayer> Layers;
 
+#include "Localities/HarbourMask.inl"
+#include "Localities/CounterSmoke.inl"
+
 void Place(FContactLayer& Layer,const wf::Camera& C,const wf::J& O,const FString& ID,
-           int Index,const std::string& Key,const std::string& Variant)
+           int Index,const std::string& Key,const std::string& Variant,double TowKn=0.,int WakeSteps=0)
 {
     const auto Kind=O["kind"].s();
     FVector P=Loc(O,C.site);
@@ -910,11 +913,18 @@ void Place(FContactLayer& Layer,const wf::Camera& C,const wf::J& O,const FString
     else if(Kind=="cruiser") { Model=TEXT("destroyer055_helo"); Length=180.; }
     else if(Kind=="frigate") { Model=O["helicopter"].b()?TEXT("destroyer054_helo"):TEXT("destroyer054"); Length=134.; }
     else if(Kind=="destroyer") { Model=O["helicopter"].b()?TEXT("destroyer_helo"):TEXT("destroyer"); Length=157.; }
-    else if(Kind=="lhd" || Kind=="decoy")
+    else if(Kind=="cover" || (Key=="SORTIE" && Kind=="decoy"))
+    {
+        // Concealment is visual only. A vacated berth has a low pontoon,
+        // not a shortened copy of the amphibious ship that just sailed.
+        if(C.mode!=wf::Mode::EO && C.mode!=wf::Mode::IR) return;
+        Model=Kind=="cover"?TEXT("yulin_vault"):TEXT("yulin_float");
+        Kn=0.;
+    }
+    else if(Kind=="lhd")
     {
         Model=Key=="SORTIE" && Variant=="benign"?TEXT("amphib_storm"):TEXT("amphib");
         Length=237.;
-        if(Kind=="decoy") Scale.Z=.11;
     }
     else if(Kind=="trawler")
     {
@@ -947,6 +957,7 @@ void Place(FContactLayer& Layer,const wf::Camera& C,const wf::J& O,const FString
         if(Length<=0.) Length=Kind=="tug"?32.:Kind=="cable"?139.:Kind=="tender"?153.:178.;
     }
     else return; // Fixed objects have already been prepared once in FixedDetails.
+    if(TowKn>0. && (Kind=="pen" || Kind=="workboat")) Kn=TowKn;
     const double East=O["x"].n()-C.data["panX"].n(), South=O["z"].n()-C.data["panZ"].n();
     if(East*East+South*South>FMath::Square(FMath::Max(C.span*1.1+850.,5200.))) return;
     P.Z=Elevation;
@@ -971,6 +982,13 @@ void Place(FContactLayer& Layer,const wf::Camera& C,const wf::J& O,const FString
         if(Elevation==-2. || Kind=="wreck") Contact.Panes.Update(Body,C);
         if(Model==TEXT("dragon_body")) Contact.Dragon.Animate(Body,O);
         if(Model==TEXT("reef_uav_body")) Contact.Drone.Animate(Body,O);
+        // The ten cages, two deck leads and their tenders turn together.
+        // The original marine-lines spans are local to the first cage.
+        if(TowKn>0. && Index==0 && Kind=="pen" && !Contact.Tow.IsValid())
+        {
+            Contact.Tow=WatchArt::Spawn(Root,Body,TEXT("netpen_tow"),FVector::ZeroVector);
+            if(Contact.Tow.IsValid()) Contact.Tow->SetCastShadow(false);
+        }
         if(Model==TEXT("offshore_deck"))
         {
             if(!Contact.Antenna.IsValid())
@@ -978,6 +996,9 @@ void Place(FContactLayer& Layer,const wf::Camera& C,const wf::J& O,const FString
             if(auto* Head=Contact.Antenna.Get())
                 Head->SetRelativeRotation(FRotator(0.,SweepYaw(C,.5),0.));
         }
+        // Rebuild a ribbon mesh only at the authored speed increments.
+        // The original contact still supplies its exact pose, time and speed.
+        Kn=WatchWake::DrawSpeed(Kn,WakeSteps);
         const bool UnderWay=Kn>.8 && Elevation==-2. && (Length>12. || Kind=="trawler" || Kind=="fishing");
         if(UnderWay && (!Contact.Crests.IsValid() || Kn!=Contact.WakeSpeed || !Scale.Equals(Contact.WakeScale)))
         {
@@ -1024,7 +1045,7 @@ void Place(FContactLayer& Layer,const wf::Camera& C,const wf::J& O,const FString
             // rewind and replay. This also works in a vessel-centred view.
             // Keep sub-metre precision throughout a full watch on Metal.
             // The shader's noise bands each repeat after exactly 256 m.
-            const double Phase=FMath::Fmod(C.data["t"].n()*Kn*.514444,256.);
+            const double Phase=WatchWake::Travel(C.data["t"].n());
             Contact.Froth->SetScalarParameterValue(TEXT("WashTravel"),float(Phase));
         }
     }
@@ -1058,7 +1079,7 @@ void Populate(FFlightWorld& W,const wf::Camera& C)
            *C.data["scene"].str(), C.data["objects"].count(), C.data["traffic"].count());
 }
 
-void Animate(FFlightWorld& W,const wf::Camera& C)
+void Animate(FFlightWorld& W,const wf::Camera& C,bool ShowSmoke)
 {
     auto* Layer=Layers.FindByPredicate([&](const auto& L){return L.Root.Get()==W.Root();});
     if(!Layer || !Layer->Root.IsValid()) return;
@@ -1070,13 +1091,21 @@ void Animate(FFlightWorld& W,const wf::Camera& C)
     const auto Read=[&](const wf::J& Group)
     {
         const auto Prefix=Group["pir"].str()+TEXT("/");
+        const auto Key=Group["scene"].s(),Variant=Group["variant"].s();
+        // Wake speeds from scenes-sea.js, independent of the exercise track.
+        const bool PenTow=Key=="BARRIER" && Variant=="benign" && Group["objects"].count()==12;
+        const double TowKn=PenTow?(Group["part"].s()=="moving"?3.:4.):0.;
+        const int WakeSteps=PenTow?0:WatchWake::Steps(Key,Group["part"].s());
         int Index=0;
         for(const auto& O:Group["objects"].items())
         {
-            Place(*Layer,C,O,Prefix+FString::FromInt(Index),Index,Group["scene"].s(),Group["variant"].s());
+            const FString ID=Prefix+FString::FromInt(Index);
+            Place(*Layer,C,O,ID,Index,Key,Variant,TowKn,WakeSteps);
+            if(O["covered"].b()) BerthMasks(*Layer,C,Group,O,ID,Index==0);
             ++Index;
         }
     };
+    if(ShowSmoke) UpdateSmoke(*Layer,C);
     Read(C.data);
     for(const auto& Other:C.data["neighbors"].items()) Read(Other);
     for(const auto& O:C.data["traffic"].items()) Place(*Layer,C,O,TEXT("traffic/")+O["id"].str(),0,"traffic","");

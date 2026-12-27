@@ -131,17 +131,22 @@ void ACoralHUD::DrawCollectors()
 bool ACoralHUD::DrawFeedSelection(const wf::Camera& C)
 {
     const auto& A=Game.assets[Asset];
-    if(Game.now>=Game.highWater)
+    // camera-session.js counts exposures for this collector at the
+    // displayed time, including orders still awaiting delivery.
+    const bool AllowSwitch=Game.now>=Game.highWater;
+    const bool CollectorButton=AllowSwitch && Button(TEXT(""),158,15,161,40);
+    int ExposureCount=0;
+    for(const auto& Photo:Game.shots)
+        if(Photo.asset==Asset) ++ExposureCount;
+    Label(Utf(A.id)+(AllowSwitch?TEXT("   Tab"):TEXT("")),238.5f,16,16,Paper,5,1,149);
+    Label(Num(ExposureCount)+(ExposureCount==1?TEXT(" exposure"):TEXT(" exposures")),238.5f,35,14,Fog,5,1,149);
+    if(CollectorButton)
     {
-        if(Button(Utf(A.id)+TEXT("   Tab"),158,15,161,40,0,16))
-        {
-            CollectorCursor=Asset;
-            Dragging=false;
-            Work.LiveFixID.Reset();
-            return true;
-        }
+        CollectorCursor=Asset;
+        Dragging=false;
+        Work.LiveFixID.Reset();
+        return true;
     }
-    else Label(Utf(A.id),168,22,19,Paper,1,0,153);
     const auto Targets=FeedTargets(C);
     const int32 At=Targets.Find(C.pir);
     const bool CanOrder=A.field>=0 && A.phase!=wf::Phase::Lost && Game.now>=Game.highWater && Work.LiveFixID.IsEmpty();

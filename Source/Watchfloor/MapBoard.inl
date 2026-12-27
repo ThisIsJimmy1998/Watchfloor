@@ -48,18 +48,18 @@ void ACoralHUD::DrawMap(float X,float Y,float Width,float Height)
 {
     Globe.Origin={X+Width*.5,Y+Height*.5};
     const double Aspect=Width/Height;
-    const double Initial=Chart.View==1?382./FMath::Min(1.,Aspect):Chart.View==2?95.:
+    const double Initial=Chart.View==1?FChartLens::EarthPreset(Aspect):Chart.View==2?95.:
         Chart.View==3?9.:FMath::Clamp(103./Aspect,65.,320.);
-    Globe.Range=FMath::Clamp(Initial/MapZoom,Globe.Whole?107.:7.,520.);
+    if(Chart.View==1)
+    {
+        if(MapZoom!=1.f) Globe.Whole=false; // Also covers a restored Earth zoom.
+        Globe.Range=Globe.Whole?Initial:FChartLens::EarthHeight(Initial,MapZoom);
+    }
+    else Globe.Range=FMath::Clamp(Initial/MapZoom,7.,520.);
     if(Chart.Following>=0 && Chart.Following<int(Game.assets.size()))
         Globe.LookHeight=FMath::Max(.25,Game.assets[Chart.Following].data["alt"].n());
     TrackCollector();
     Globe.SetCamera(Height);
-    const float DayMix=Globe.Daylight(FMath::RoundToInt(Width),FMath::RoundToInt(Height),
-                                      Game.now,Game.rules.epoch,Map,MapLater);
-    DrawTexture(Map,X*S,Y*S,Width*S,Height*S,0,0,1,1);
-    if(DayMix>0.f && MapLater)
-        DrawTexture(MapLater,X*S,Y*S,Width*S,Height*S,0,0,1,1,FLinearColor(1.f,1.f,1.f,DayMix),BLEND_Translucent);
     const bool Hide=Chart.Hidden || Chart.Snapshot;
     const float Edge=FMath::Clamp(W*.0215f,14.f,40.f);
     const bool Input=Click;
@@ -85,6 +85,14 @@ void ACoralHUD::DrawMap(float X,float Y,float Width,float Height)
         ChartNames(X,64,Width,Height-173);
         auto& Pins=Pick.Visible;
         Pins.erase(std::remove_if(Pins.begin(),Pins.end(),[&](const auto& Pin){return Covered(Pin.X,Pin.Y);}),Pins.end());
+        // Match the visible stack after panel occlusion. The map receives
+        // ordinary drag/release input only where the top aircraft is painted.
+        if(Click && Pick.MarkerPending() && !Pick.HasPin(Pick.HitAircraft)) {
+            Click=false;
+            // The requirement is painted over any co-located threat site.
+            if(Pick.HitPir>=0) { Pir=Pick.HitPir; OpenBoard(EBoardDialog::Requirement,Pir); }
+            else OpenLogTab(6,Chart.Data["sites"][Pick.HitSite]["id"].str());
+        }
         bool FocusVisible=false;
         for(const auto& Pin:Pins) if(Pin.Id==Pick.Focus) {
             FocusVisible=true; Ring(Pin.X,Pin.Y,16,Paper,1.4f);
@@ -119,17 +127,28 @@ void ACoralHUD::MoveMap(float X,float Y,float Width,float Height)
     const int Wheel=int(Pressed(EKeys::MouseScrollUp)||Pressed(EKeys::Equals))-int(Pressed(EKeys::MouseScrollDown)||Pressed(EKeys::Hyphen));
     if(Wheel)
     {
-        const float MinZoom=float(Globe.Range*MapZoom/520.);
-        const float MaxZoom=float(Globe.Range*MapZoom/(Globe.Whole?107.:7.));
         const float Factor=Pressed(EKeys::Equals)||Pressed(EKeys::Hyphen)?1.25f:1.18f;
-        MapZoom=FMath::Clamp(MapZoom*(Wheel>0?Factor:1.f/Factor),MinZoom,MaxZoom);
+        if(Chart.View==1)
+        {
+            MapZoom=FChartLens::EarthStep(FChartLens::EarthPreset(Width/Height),MapZoom,Wheel>0?1./Factor:Factor);
+            Globe.Whole=false;
+        }
+        else
+        {
+            const float MinZoom=float(Globe.Range*MapZoom/520.);
+            const float MaxZoom=float(Globe.Range*MapZoom/7.);
+            const float PriorZoom=MapZoom;
+            MapZoom=FMath::Clamp(MapZoom*(Wheel>0?Factor:1.f/Factor),MinZoom,MaxZoom);
+            const double ZoomRange=FMath::Min(520.,Globe.Range*PriorZoom/MapZoom);
+            Globe.Pitch=FChartLens::ZoomPitch(Globe.Pitch,Globe.Range,ZoomRange,Chart.Following>=0);
+        }
     }
     if(Tap(X,Y,Width,Height)) {
         Dragging=true; Previous={MX,MY}; Chart.Expanded=false; Pick.Start(MX,MY);
     }
     if(Dragging && !Held) {
         if(!Chart.Hidden && !Pick.Moved(MX,MY)) {
-            const int Hit=Pick.Nearest(MX,MY);
+            const int Hit=Pick.Released(MX,MY);
             if(Hit>=0) SelectTrack(Hit);
             if(Pick.DoubleClick(MX,MY,Elapsed)) FocusTrack();
         }
@@ -229,38 +248,66 @@ void ACoralHUD::MapEntities()
         }
     }
     for(const auto& P:Pins) if(P.X>=0.) Block(P.X-Clearance,P.Y-Clearance,2*Clearance,2*Clearance);
+    // world.js marks the selected track, even with labels off. Use its
+    // displayed ramp slot, below all glyphs, and defer to Tab focus.
+    if(Chart.Pick.Focus==INDEX_NONE && Pins.IsValidIndex(Chart.Pick.Selected))
+    {
+        const auto& P=Pins[Chart.Pick.Selected];
+        if(P.X>=0.)
+        {
+            const float TrackRadius=PinSize*.48f;
+            // Keep the original exercise-time pulse. Above 10x use its
+            // mean brightness to avoid rapid blinking at 50-1000x.
+            const float Opacity=Rate<=2?.55f+.2f*float(sin(Game.now*.4)):.55f;
+            Ring(P.X,P.Y,TrackRadius,Ink(0x02121e,.83f),3.f);
+            Ring(P.X,P.Y,TrackRadius,Ink(0xffffff,Opacity),1.25f);
+        }
+    }
     for(const auto& Site:Chart.Data["sites"].items()) {
         if(Site["space"].b()?!Chart.Space:!Chart.Denial) continue;
         const auto P=Globe.Project(Site["lat"].n(),Site["lon"].n());
         if(Visible(P)) Block(P.X-8,P.Y-8,16,16);
     }
-    const auto Tag=[&](FVector2D P,const FString& Title,const FString& Sub,FLinearColor Tint,bool Left,bool Parked=false,bool Air=false)
+    // As in site-layer.js, target requirements keep their cue and
+    // deadline. Labels only controls the optional descriptive tags.
+    const auto Tag=[&](FVector2D P,const FString& Title,const FString& Sub,FLinearColor Tint,bool Left,bool Parked=false,bool Air=false,bool Passive=false,int Outward=0)
     {
-        if(!Chart.Labels) return false;
         const double Width=FMath::Max(double(TextWidth(Title,11,2))+(Parked?53.:0.),double(TextWidth(Sub,10,2)))+18.;
         const double Height=Sub.IsEmpty()?21.:34.;
-        for(int Lane:{0,-1,1,-2,2,-3,3,-4,4,-5,5,-6,6,-7,7})
+        // At Earth scale a 24 px lane can skip the only free slot
+        // between two wing tips. Search the same span in smaller steps.
+        const int Divisions=Air?6:1;
+        const double Stride=(Height+3.)/Divisions;
+        const int Limit=(Passive?3:7)*Divisions;
+        for(int Pass=0;Pass<=(Outward?1:0);++Pass)
+        for(int Probe=0;Probe<=2*Limit;++Probe)
         {
+            const int Lane=((Probe+1)/2)*(Probe%2?-1:1);
+            // Prefer the outside of the ramp to crossing the next pin.
+            // Keep the opposite side available if the edge is blocked.
+            const bool CrossesRamp=Outward*Lane*Stride< -Spacing*.5;
+            if(CrossesRamp!=(Pass!=0)) continue;
             for(int Side:{Left?-1:1,Left?1:-1})
             {
                 const double Gap=Air?FMath::Max(Parked?19.:17.,Clearance+3.):17.;
-                const double L=P.X+(Side>0?Gap:-Gap-Width),Top=P.Y+Lane*(Height+3.)-Height*.5;
+                const double L=P.X+(Side>0?Gap:-Gap-Width),Top=P.Y+Lane*Stride-Height*.5;
                 if(L<4. || L+Width>W-4. || Top<64. || Top+Height>H-109.) continue;
                 const FBox2D Box(FVector2D(L-2,Top-1),FVector2D(L+Width+2,Top+Height+1));
                 if(Taken.ContainsByPredicate([&](const FBox2D& Rect){return Rect.Intersect(Box);})) continue;
                 Taken.Add(Box);
-                if(Lane) {
+                // A long passive leader would cross labels in the nearer lanes.
+                if(Lane && (!Passive || FMath::Abs(Lane)==1)) {
                     const FVector2D End(Side>0?L:L+Width,Top+Height*.5);
                     const FVector2D Start=P+(End-P).GetSafeNormal()*(Air?Clearance:11.);
-                    Stroke(Start.X,Start.Y,End.X,End.Y,Ink(0xb6e7f8,.38f),1.f);
+                    Stroke(Start.X,Start.Y,End.X,End.Y,Air?Ink(0x82dffc,.64f):Ink(0xb6e7f8,.38f),1.f);
                 }
-                const bool Hot=Inside(L,Top,Width,Height);
+                const bool Hot=!Passive && Inside(L,Top,Width,Height);
                 Plate(L,Top,Width,Height,2,Ink(Hot?0x164052:0x031221,Hot?.98f:.84f));
                 Fill(L,Top+3,1,Height-6,Tint);
                 Label(Title,L+8,Top+3,11,Tint,2);
                 if(Parked) Label(TEXT("PARKED"),L+Width-7,Top+5,9,Gold,1,2);
                 if(!Sub.IsEmpty()) Label(Sub,L+8,Top+18,10,Ink(0xc5dce7),2);
-                return Tap(L,Top,Width,Height);
+                return !Passive && Tap(L,Top,Width,Height);
             }
         }
         return false;
@@ -292,8 +339,9 @@ void ACoralHUD::MapEntities()
                 FMath::RoundToInt32(TrackEstimate["course"].n()),FMath::RoundToInt32(TrackEstimate["kn"].n()));
             More=Motion+TEXT(" · within ")+Num(FMath::RoundToInt32(TrackEstimate["radiusKm"].n()))+TEXT(" km · ")+More;
         }
-        if(Tag(P,Title,More,Tint,Q.id=="PIR-3" || !Q.parent.empty()) || Tap(P.X-10,P.Y-10,20,20))
+        if(Tag(P,Title,More,Tint,Q.id=="PIR-3" || !Q.parent.empty()))
         { Pir=I; OpenBoard(EBoardDialog::Requirement,I); }
+        else if(Click && Chart.Pick.HitPir<0 && Inside(P.X-10,P.Y-10,20,20)) Chart.Pick.HitPir=I;
     }
     // The original marker stack spaces airframes sharing a ramp but keeps
     // one geographic anchor. Never offset an airborne sensor footprint.
@@ -303,7 +351,7 @@ void ACoralHUD::MapEntities()
         if(!Visible(P)) continue;
         const FVector2D FieldTag(P.X-15.,FirstY[I]<H?FirstY[I]-Spacing*.5-13.:P.Y-16.);
         const TCHAR* Names[]={TEXT("// BASA AIR BASE"),TEXT("// ANTONIO BAUTISTA AIR BASE"),TEXT("// ANDERSEN AFB")};
-        if(Tag(FieldTag,Names[I],FString(),Ink(0xb0efed),false)) OpenBoard(EBoardDialog::Dispatch);
+        if(Chart.Labels && Tag(FieldTag,Names[I],FString(),Ink(0xb0efed),false)) OpenBoard(EBoardDialog::Dispatch);
     }
     for(int I=0;I<Pins.Num();++I)
     {
@@ -312,12 +360,6 @@ void ACoralHUD::MapEntities()
         const auto& A=Game.assets[I];
         const bool Flying=A.data["airborne"].b();
         const auto Place=Flying?A.loc:Game.fields[A.field].loc;
-        if(Chart.Trails && Flying && A.pir>=0 && A.pir<int(Game.pirs.size()))
-        {
-            const auto& Goal=Game.pirs[A.pir];
-            const auto T=Globe.Project(Goal.loc.lat,Goal.loc.lon);
-            if(Visible(T)) Stroke(P.X,P.Y,T.X,T.Y,Ink(0x76d9f0,.41f),1.f);
-        }
         // Project the moving aircraft's course into screen space. On a
         // tilted globe, true north and screen up are generally different.
         const auto Flight=A.data["flight"];
@@ -336,7 +378,16 @@ void ACoralHUD::MapEntities()
         }
         AircraftPin(P.X,P.Y,PinSize,Turn,I,0);
         Chart.Pick.Add(I,P.X,P.Y);
-        if(Tag(P,Utf(A.id),FString(),Ink(0x82dffc),false,!Flying,true)) SelectTrack(I);
+        if(!Chart.Labels) continue;
+        int Outward=0;
+        if(!Flying)
+        {
+            const auto& Ramp=Stands[A.field];
+            const bool Above=Ramp.ContainsByPredicate([&](int J){return Pins[J].Y<P.Y;});
+            const bool Below=Ramp.ContainsByPredicate([&](int J){return Pins[J].Y>P.Y;});
+            Outward=int(Above)-int(Below);
+        }
+        if(Tag(P,Utf(A.id),FString(),Ink(0x82dffc),false,!Flying,true,false,Outward)) SelectTrack(I);
     }
     for(const auto& Site:Chart.Data["sites"].items())
     {
@@ -359,5 +410,38 @@ void ACoralHUD::MapEntities()
         Label(Name,P.X+19,P.Y-14,11,Hue,2,0,Span-10);
         Label(Extra,P.X+19,P.Y+1,10,Paper,2,0,Span-10);
         if(Tap(P.X+12,P.Y-16,Span,32)) OpenLogTab(6,Site["id"].str());
+    }
+    // Reports and analyst fixes are passive evidence. Only add their
+    // captions in clear space after reserving all interactive targets.
+    if(Chart.Labels) for(const auto& Q:Game.pirs)
+    {
+        if(!Q.moving || Q.issued>Game.now || Game.now>=Q.deadline+3600 ||
+            (Game.now>=Q.deadline && Q.state!="open")) continue;
+        // A holding aircraft often covers the contact glyph. Give the
+        // read-only cue a nearby free lane without displacing any buttons.
+        const auto Crew=Chart.Data["crewSites"][Utf(Q.id)];
+        for(int I=0;I<Crew.count();++I)
+        {
+            const auto Item=Crew[I];
+            const auto P=Globe.Project(Item["lat"].n(),Item["lon"].n(),2.);
+            if(Visible(P) && !Item["label"].str().IsEmpty())
+                Tag(P,Item["label"].str(),Item["sub"].str(),Ink(0x75dcff),false,false,false,true);
+        }
+        const auto MapMarks=Chart.Data["moving"][Utf(Q.id)]["marks"];
+        for(int I=0;I<MapMarks.count();++I)
+        {
+            const auto M=MapMarks[I];
+            const auto P=Globe.Project(M["lat"].n(),M["lon"].n(),2.);
+            if(!Visible(P)) continue;
+            const auto Name=M["label"].str(), Extra=M["sub"].str();
+            const float Span=TextWidth(Name,11,2)+15.f, Depth=Extra.IsEmpty()?20.f:32.f;
+            const FBox2D Box(P+FVector2D(10.,-Depth*.5-1.),P+FVector2D(Span+16.,Depth*.5+1.));
+            if(Box.Max.X>W || Taken.ContainsByPredicate([&](const FBox2D& R){return R.Intersect(Box);})) continue;
+            Taken.Add(Box);
+            const float Top=float(P.Y)-Depth*.5f;
+            Plate(P.X+13,Top,Span,Depth,2,Ink(0x04121e,.88f));
+            Label(Name,P.X+20,Top+3,11,Ink(Extra.IsEmpty()?0xfff3d6:0xf1d2a0),2);
+            if(!Extra.IsEmpty()) Label(Extra,P.X+20,Top+16,10,Paper,2);
+        }
     }
 }

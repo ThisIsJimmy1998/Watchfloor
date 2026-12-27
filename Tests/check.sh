@@ -25,26 +25,33 @@ node --test Rules/Engine/test/*.test.mjs
 
 # Includes out-of-window orbital element rejection and invalid argument handling.
 "$python" Tools/Generator/verify.py
+# Verify the active release cache independently of pytest's frozen orbital fixture.
+"$python" -B Rules/Generator/scripts/verify_display_orbits.py
 
 mkdir -p Saved/QA
 qa="$PWD/Saved/QA"
 "$generator" --seed 42 --load standard --output "$qa/Standard42.json"
 "$generator" --seed 14 --load heavy --output "$qa/Heavy14.json"
+node Tests/intercept-replay.mjs "$qa/Standard42.json"
 "${CXX:-clang++}" -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror \
     Tests/SimTests.cpp -framework JavaScriptCore -o "$qa/SimTests"
 "$qa/SimTests" "$qa/Standard42.json" "$qa/Heavy14.json"
 
-for check in OutbriefFileTests RunwaySignTests MapWeatherTests WeatherStageTests ChartProjectionTests ChartLightTests ChartDetailTests TrackSelectionTests; do
+for check in FixGestureTests OutbriefFileTests RunwaySignTests MapWeatherTests WeatherStageTests ChartProjectionTests ChartLightTests ChartDetailTests NavigationLightTests TrackSelectionTests SteeringTests StandShadeTests; do
     "${CXX:-clang++}" -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror \
         -ISource/Watchfloor "Tests/$check.cpp" -o "$qa/$check"
 done
+"$qa/FixGestureTests"
 "$qa/RunwaySignTests"
 "$qa/MapWeatherTests"
 "$qa/WeatherStageTests"
 "$qa/ChartProjectionTests"
 "$qa/ChartLightTests"
 "$qa/ChartDetailTests"
+"$qa/NavigationLightTests"
 "$qa/TrackSelectionTests"
+"$qa/SteeringTests"
+"$qa/StandShadeTests"
 scratch="$(mktemp -d "$qa/History.XXXXXXXX")"
 "$qa/OutbriefFileTests" "$scratch/Fresh"
 rmdir "$scratch"

@@ -11,6 +11,7 @@
 #include "Hangar.inc"
 #include "Exhibit.inc"
 #include "TrackSelection.h"
+#include "MissionSequence.h"
 #include "CoralHUD.generated.h"
 class ACameraActor;
 class UAudioComponent;
@@ -45,12 +46,27 @@ private:
     int ReviewSeed=42, ShutterWait=0;
     wf::J Debrief,WatchSummary;
     void DrawWatchSummary();
+    struct FRedOrders
+    {
+        wf::J Data;
+        int Stage=0, Move=0, First=0, Offset=0;
+    } RedOrders;
+    void DrawRedOrders(float X);
     int OutRow=0, OutTab=0, LogOffset=0;
     double SensorRange=0, FocusX=0, FocusZ=0, RasterFOV=60;
     void DrawLog();
     void OpenLogTab(int Index,const FString& ID={});
     void DrawAlert();
+    struct FAirBrief {
+        FString Directory;
+        int Revision=-1,Count=-1;
+        wf::J Sighting;
+        TSet<FString> Hidden;
+    } AirBrief;
+    void UpdateAirBrief();
+    void DrawAirBrief();
     bool ShowAlert() const;
+    FBox2D AlertBounds() const;
     enum class EBoardDialog { Closed, Requirement, Plan, Aircraft, Sensors, Dispatch, Reports };
     struct FWatchBoard
     {
@@ -58,7 +74,9 @@ private:
         FString Slot;
         wf::J View;
         TArray<wf::J> Read;
-        int Revision=-1,Subject=-1,Collector=-1,Section=0;
+        int Revision=-1,Subject=-1,Collector=-1;
+        TSet<FString> Forecasts;
+        TMap<FString,FVector4f> OrderButtons;
         double Sample=-1,Boundary=0;
         float LastPaint=-1,Scroll=0,Limit=0,DialogScroll=0,DialogLimit=0;
         bool Expired=false,OnCollect=false;
@@ -77,11 +95,14 @@ private:
     bool PanelClosed=true,FromMapHangar=false;
     TSharedPtr<class FWatchWeather> WeatherLayer;
     UPROPERTY() TObjectPtr<UTexture2D> WeatherMap;
-    void PlotWeather(float X,float Y,float Width,float Height);
+    void PrepareWeather(float X,float Y,float Width,float Height);
+    void PlotChartSurface(float X,float Y,float Width,float Height);
     void SensorRing(double Lat,double Lon,double Km);
     void MapHeader();
     UPROPERTY() TArray<TObjectPtr<UTexture2D>> AircraftTextures;
     uint64 AircraftTextureKeys[32]={};
+    // Hold only the current map tiles, sharing the existing immutable upload.
+    TSharedPtr<TArray<uint8>,ESPMode::ThreadSafe> AircraftMapPixels[8];
     void AircraftPin(float X,float Y,float Size,double Degrees,int AircraftIndex,int Surface=1);
     void MapIcons(float X,float Y,int Kind,FLinearColor Color,float Scale=1.f);
     void MapText(const FString& Text,float X,float Y,float Size,float Space,FLinearColor Color,int Face=5);
@@ -98,7 +119,9 @@ private:
 
         bool Labels=true, Orbits=true, Trails=true, Denial=true, Space=true, Weather=true, Coverage=true, Expanded=false, Details=false;
         int Revision=-1, Count=-1;
-        double Time=-1;
+        double Time=-1, Boundary=-1;
+        bool Recheck=false;
+        TArray<FVector2D> OrbitPins;
         FString Directory, FollowSlot;
         int32 Following=INDEX_NONE;
         float NextPan=0.f;
@@ -115,24 +138,44 @@ private:
     void BeginWatch(bool Resume);
     void ReviewTime(double T);
     void ReturnToLatest();
-    enum class Screen { Brief, Desk, Plan, Feed, Image, Report, End, Menu, Log, Shelf, Hangar, Exhibit, Airfields };
+    enum class Screen { Brief, Desk, Plan, Feed, Image, Report, End, Menu, Log, Shelf, Hangar, Exhibit, Airfields, Library };
     Screen Page=Screen::Brief, ReturnTo=Screen::Desk;
     wf::Sim Game;
     FFlightWorld Landscape;
     FWatchGlobe Globe;
     UPROPERTY() TObjectPtr<UTexture2D> Map;
     UPROPERTY() TObjectPtr<UTexture2D> MapLater;
+    UPROPERTY() TObjectPtr<UTexture2D> MapStill;
     UPROPERTY() TObjectPtr<UTexture2D> Picture;
     UPROPERTY() TObjectPtr<UTexture2D> ReferenceFrame;
     int ReferenceIndex=-1;
+    // Each library page has at most six small textures. The background job
+    // owns plain pixels only and is never allowed to update a previous slot.
+    struct FLibraryView {
+        Screen Back=Screen::Plan;
+        FString Directory;
+        TArray<int> Rows;
+        TArray<wf::J> Metadata;
+        TArray<bool> Failed;
+        int Cursor=0, Loading=INDEX_NONE, OrderPage=INDEX_NONE;
+        TFuture<TSharedPtr<struct FImage,ESPMode::ThreadSafe>> Job;
+    } Library;
+    UPROPERTY() TArray<TObjectPtr<UTexture2D>> Thumbnails;
+    void OpenImageLibrary();
+    void ClearImageLibrary();
+    void DrawImageLibrary();
+    void LoadImagePage(const TArray<int>& Rows);
     UPROPERTY() TObjectPtr<ACameraActor> Camera;
     UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> Optics;
     int Pir=0, Asset=0, Rate=1, ResumeRate=1, Scene=-1, Population=-1, Shot=-1, Estimate=0, Confidence=1, Channel=0;
     double ExposureField=0.;
     int Pending=-1, LastSave=-1, PreviewStep=0, PreviewFrame=0, FrameAge=0;
+    int32 ReviewHoldTicks=29;
+    int32 BlueThermalPhase=-1;
     float W=1600,H=900,S=1,MX=-1,MY=-1,Zoom=1,Pan=0,Tilt=0,Glass=1,Elapsed=0,NotifyUntil=0;
     double HeightAGL=0.;
     float MapZoom=1.f, LookAz=0, LookEl=0, LookFOV=60;
+    TWeakObjectPtr<class UGameViewportClient> QAInputViewport;
     bool InputReady=false, Click=false, Standoff=false, Started=false, Clean=false, Preview=false, CanLoad=false, Orbital=false;
     bool Rewinding=false;
     bool Dragging=false, Locked=true, Compare=false, Measuring=false;
@@ -147,14 +190,28 @@ private:
     double Meters=0;
     FVector2D Previous, Focus{.5,.5}, Marks[2];
     FString Notice, Store, Slot;
-    FDelegateHandle Receiver;
+    FDelegateHandle Receiver, ShutterReceiver;
+    TSharedPtr<struct FWatchPreviewFrame,ESPMode::ThreadSafe> PreviewFrameHold;
+    void PresentExposure(FViewport* Viewport);
     void Say(const FString& What);
     void Notify();
     void Start(bool Resume);
     void SaveGame();
     void Export();
     void TickInput(float Delta);
+    bool HandleNextEventKey();
     void DrawBrief();
+    struct FMissionPresentation {
+        WatchMission::FSequence Sequence;
+        wf::J Data;
+        TArray<FString> Lines;
+        int Wrapped=-1, Tab=0, Font=25;
+        float Width=0, Scale=0;
+        bool Active=false, Opening=false, Fresh=false, Keyboard=false;
+    } Mission;
+    UPROPERTY() TObjectPtr<UTexture2D> MissionFace;
+    void OpenMission(bool FirstWatch);
+    void DrawMission(float Delta);
     // Review is available from the title screen, separate from a watch.
     struct FFieldReview
     {
@@ -236,19 +293,26 @@ private:
     bool ViewingAhead=false;
     void Advance(double To);
     void PointCamera(const wf::Camera& Sample);
+    FString ReefPads;
+    bool SiteSettled(const wf::Camera& C) const;
     void Capture();
     void DrawCaptureReceipt();
     void SaveChip(int Index);
     FString LastChipCaption;
+    UPROPERTY() TObjectPtr<UTexture2D> ReceiptPreview;
     FString ReceiptID;
     float ReceiptStart=-10.f;
     void OnFrame(int32 Width,int32 Height,const TArray<FColor>& Pixels);
-    void PickShot(int Index);
+    void PickShot(int Index,const struct FImageView* Fresh=nullptr);
     void RunPreview();
     bool MenuQA=false, TrafficQA=false, TransitionQA=false, SensorQA=false;
     int32 MenuStep=0, MenuFrame=0, TrafficMask=0;
     void RunMenuCheck();
     void RunTrafficCheck();
+    bool SmokeQA=false;
+    double SmokeStamp=0.;
+    TArray<double> SmokeIntervals;
+    void RunSmokeCheck();
     bool BlueQA=false;
     FString BlueHidden;
     TArray<wf::J> BlueModels;
@@ -256,10 +320,12 @@ private:
     bool RadioQA=false;
     int32 RadioChecked=0, RadioCheckedBytes=0;
     void RunRadioCheck();
-    bool MapQA=false,TrackQA=false;
+    bool MapQA=false,TrackQA=false,FollowQA=false,FollowDraw=false;
+    double FollowSince=0.;
+    void RunFollowCheck();
     void RunTrackCheck();
     void RunMapCheck();
-    bool PlanningQA=false, FeedOrdersQA=false;
+    bool PlanningQA=false, FeedOrdersQA=false, MissionQA=false;
     void RunFeedOrderCheck();
     void RunPlanningCheck();
     bool GalleryQA=false, GalleryProbe=false, BeamQA=false;

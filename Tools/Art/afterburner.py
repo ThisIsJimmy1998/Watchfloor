@@ -65,7 +65,7 @@ if(ray.x<0. && span==path.x) {
     throat = (1.-smoothstep(.25,.64,r))*(.83+.17*cos(16.*r));
     liner = (.72+.24*ribs+.04*cos(70.*r))*mouth;
 }
-float hot=0., halo=0., white=0.;
+float hot=0., halo=0., white=0., cells=0., dim=0.;
 float ds=span/12.;
 [loop] for(int i=0;i<12;i++) {
     float3 p=flow+ray*((i+.5)*ds);
@@ -84,6 +84,14 @@ float ds=span/12.;
     float shock=smoothstep(.15,1.,max(fronts.x,fronts.y));
     float centre=1.-smoothstep(0.,.74,q);
     float energy=trail*stream*(.61+.24*shock+.065*wave.y+.046*eddy.x);
+    // Light bands form where the expanding and reflected shocks meet.
+    // Use the existing three-dimensional fronts so both sides register
+    // when the observer crosses the tail. Keep the heat integral intact.
+    float node=saturate(.5+.5*fronts.x*fronts.y);
+    float bulb=saturate(.48+.52*cos(phase+.23*wave.x));
+    float axial=smoothstep(.055,.25,u);
+    cells+=energy*axial*bulb*bulb*(.36+.64*node)*(.75+.25*centre);
+    dim+=energy*axial;
     hot+=energy;
     white+=energy*centre*(.62*(1.-smoothstep(0.,.44,u))+.35*shock);
     halo+=(1.-smoothstep(.24,1.+.15*u,r))*trail*(.47+.09*wave.x);
@@ -96,8 +104,16 @@ if(opacity<.006) return float4(0.,0.,0.,0.);
 float plume=hot/(1.+.41*hot);
 float3 glow=lerp(float3(1.22,.225,.079),float3(1.1,.255,.195),flatJet)*plume
     +float3(.136,.076,.214)*halo+float3(.74,.85,.53)*white;
-glow*=1.-.64*mouth;
-glow+=Power*liner*float3(1.32,.215,.011)+Power*throat*float3(2.4,1.84,.61);
+// The gaps in a flat exhaust remain translucent with a cool fringe.
+// Preserve a warmer, more continuous trail for the circular outlets.
+float bands=cells/max(dim,.0001);
+float fade=saturate(dim*ds*Power/max(hot,.0001));
+float pattern=fade*(1.-mouth)*lerp(.52,1.,flatJet);
+glow*=1.-pattern*float3(.49,.38,.09);
+glow+=pattern*plume*bands*float3(1.24,.46,.57);
+if(Infrared<.5) opacity*=1.-pattern*(.37-.36*bands);
+glow*=1.-.74*mouth;
+glow+=Power*liner*float3(1.07,.168,.010)+Power*throat*float3(2.02,1.09,.295);
 if(Infrared>.5) glow=min(2.,hot+halo*.43+mouth*Power);
 return float4(glow,opacity);
 """

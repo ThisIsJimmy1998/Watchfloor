@@ -5,9 +5,11 @@ import struct
 import zlib
 
 import numpy as np
+import pyproj
+import rasterio
 from scipy import ndimage as ndi
 import terrain
-from survey import ROOT, GEO, axes, project, write
+from survey import ROOT, GEO, axes, lonlat, project, write
 
 OUT=ROOT/'Content/Art/Relief'
 NAME='Andersen'
@@ -19,6 +21,50 @@ def coastal_flank(x,y):
     side=np.maximum(-y-969.,y-620.)
     end=np.minimum(x-3530.,np.maximum(-y-710.,y-312.))
     return (x>=2320.)&(np.maximum(side,end)>=105.)
+
+
+def resolve_coastal_voids(path,x,y,merged,missing,fine):
+    """Replace dry fallback points only where local NOAA soundings support water."""
+    j,i=np.nonzero(missing&(merged>0.)&(merged<30.))
+    if not len(j): return
+    lon,lat=lonlat(NAME,x[i],y[j])
+    with rasterio.open(path) as src:
+        proj=pyproj.Transformer.from_crs(4326,src.crs,always_xy=True)
+        px,py=~src.transform*proj.transform(lon,lat)
+        # Work on the source grid. Keep each neighbouring return exactly once.
+        left,top=int(px.min())-8,int(py.min())-8
+        window=rasterio.windows.Window(left,top,int(px.max())+9-left,int(py.max())+9-top)
+        h=src.read(1,window=window,boundless=True,fill_value=-999999.)
+    u,v=np.meshgrid(np.arange(-7,8),np.arange(-7,8))
+    col=np.floor(px[:,None]).astype(int)+u.ravel()
+    row=np.floor(py[:,None]).astype(int)+v.ravel()
+    radius=np.hypot(col+.5-px[:,None],row+.5-py[:,None])
+    samples=h[row-top,col-left]
+    direct=(samples>-150.)&(radius<=7.)
+    nearest=np.where(direct,radius,np.inf).min(1)
+    # Stay inside half a regional grid step. Require four nearby seabed
+    # returns and reject ambiguous shores and unsounded stretches entirely.
+    close=direct&(radius<=nearest[:,None]+2.)
+    replace=(close.sum(1)>=4)&~np.any(close&(samples>=-.125),axis=1)
+    weights=close[replace]/np.maximum(.5,radius[replace])**2
+    depth=-(samples[replace]*weights).sum(1)/weights.sum(1)
+    j,i=j[replace],i[replace]
+
+    # Keep the exposed shelf along each of the six incident triangle edges.
+    # A deep sounding cannot simply be connected to a low onshore post.
+    # At fraction t along the edge, a dry two-metre sample requires
+    # -depth*(1-t) + land*t >= 0. Clip the underwater end to that constraint.
+    t=np.arange(1,7)
+    for dj,di in ((-1,-1),(-1,0),(0,-1),(0,1),(1,0),(1,1)):
+        a,b=j+dj,i+di
+        ok=(a>=0)&(a<len(y))&(b>=0)&(b<len(x))
+        k=np.flatnonzero(ok)
+        land=np.rint(merged[a[k],b[k]]*4.)*.25
+        h=fine[7*j[k,None]+dj*t,7*i[k,None]+di*t]
+        cap=np.where((h>0.)&(land[:,None]>0.),land[:,None]*t/(7-t),np.inf)
+        depth[k]=np.minimum(depth[k],cap.min(1))
+    merged[j,i]=-np.maximum(.25,np.floor(depth*4.)*.25)
+    print('Guam dry fallback points resolved over shallow water:',len(j))
 
 
 def bake_dem(path):
@@ -48,6 +94,18 @@ def bake_dem(path):
     w=np.where(valid&coast&(lidar>=5.),1.,w)
     merged=original.copy()
     merged[tile]=np.where(valid,w*lidar+(1.-w)*original[tile],original[tile])
+    cols0=np.flatnonzero((x>2100)&(x<6020))
+    rows0=np.flatnonzero(abs(y)<2330)
+    left,top=cols0[0],rows0[0]
+    cx,cy=len(cols0)-1,len(rows0)-1
+    gx=x[left]+np.arange(cx*7+1)*2.
+    gy=y[top]+np.arange(cy*7+1)*2.
+    fine=project(NAME,path,gx,gy,fill=-999999.)
+    # Use the same fine-grid returns to bound interpolation at survey voids.
+    missing=np.zeros_like(merged,dtype=bool)
+    missing[tile]=coast&~valid
+    region=np.s_[top:top+cy+1,left:left+cx+1]
+    resolve_coastal_voids(path,x[cols0],y[rows0],merged[region],missing[region],fine)
     mesh['z']=np.rint(merged*4)
     z=mesh['z']*.25
     water=z<=0
@@ -57,13 +115,6 @@ def bake_dem(path):
     # Only split rugged coastline cells. Sample every two metres, selecting
     # the cells that depart most from the old 14 m triangle interpolation.
     # A fixed vertex budget bounds unified memory on the 16 GB Mac.
-    cols0=np.flatnonzero((x>2100)&(x<6020))
-    rows0=np.flatnonzero(abs(y)<2330)
-    left,top=cols0[0],rows0[0]
-    cx,cy=len(cols0)-1,len(rows0)-1
-    gx=x[left]+np.arange(cx*7+1)*2.
-    gy=y[top]+np.arange(cy*7+1)*2.
-    fine=project(NAME,path,gx,gy,fill=-999999.)
     def patches(data):
         return np.lib.stride_tricks.sliding_window_view(data,(8,8))[::7,::7]
     a=patches(fine)

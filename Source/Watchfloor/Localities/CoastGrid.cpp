@@ -147,10 +147,8 @@ void FCoastGrid::TintWater(AActor* Root) const
     }
 }
 
-void FCoastGrid::BuildMesh(FFlightWorld& World) const
+void FCoastGrid::AppendLand(FProcMeshSection& Skin) const
 {
-    AActor* Root=World.Root();
-    FProcMeshSection Skin;
     TArray<int32> Remap;
     Remap.Init(INDEX_NONE,W*H);
     // Preserve quay and pier elevations. Only the exposed land/sea
@@ -222,15 +220,45 @@ void FCoastGrid::BuildMesh(FFlightWorld& World) const
         return ID;
     };
 #include "HainanEdge.inl"
+#include "YulinWaterline.inl"
     for(int32 J=0;J<H-1;++J) for(int32 I=FirstColumn;I<W-1;++I)
     {
         const int32 K=J*W+I;
         if(Elevation(K)<=-2. && Elevation(K+1)<=-2. &&
            Elevation(K+W)<=-2. && Elevation(K+W+1)<=-2.) continue;
         const uint32 A=Point(K), B=Point(K+1), C=Point(K+W), D=Point(K+W+1);
-        Skin.ProcIndexBuffer.Append({A,D,B,A,C,D});
+        // Include a full cell on either side for shared waterline nodes.
+        if(TraceInlet && I>=279 && I<=293 && J>=148 && J<=165)
+        {
+            InletFace(A,D,B);
+            InletFace(A,C,D);
+        }
+        else Skin.ProcIndexBuffer.Append({A,D,B,A,C,D});
     }
+}
+
+void FCoastGrid::BuildMesh(FFlightWorld& World) const
+{
+    AActor* Root=World.Root();
+    FProcMeshSection Skin;
+    AppendLand(Skin);
     if(Skin.ProcIndexBuffer.IsEmpty()) return;
+#include "YalongRim.inl"
+    if(Zone==4)
+    {
+        // The southwest islands sit across open water. Keep the original
+        // Batan height queries, survey frame and sea grid on the main tile.
+        FCoastGrid South;
+        const FString File=FPaths::ProjectContentDir()/TEXT("Art/Localities/batanes-south.wft");
+        if(South.LoadGrid(File) && South.Left==-19800 && South.Top==9720 &&
+           South.W==363 && South.H==330 && South.Cell==36)
+        {
+            South.Zone=Zone;
+            South.Shift=Shift;
+            South.AppendLand(Skin);
+        }
+        else UE_LOG(LogTemp,Warning,TEXT("Missing or mismatched Batanes southwest grid"));
+    }
     auto* Part=NewObject<UProceduralMeshComponent>(Root);
     Root->AddInstanceComponent(Part);
     Part->SetupAttachment(Root->GetRootComponent());
@@ -253,6 +281,16 @@ bool FCoastGrid::Attach(FFlightWorld& World,int Site,FVector2D Offset)
     if(!Root || Site<0 || Site>=6) return false;
     static const TCHAR* Names[]={TEXT("fiery-cross"),TEXT("yulin"),TEXT("scarborough"),TEXT("subi"),TEXT("batanes"),TEXT("yulin-west")};
     const FString File=FPaths::ProjectContentDir()/TEXT("Art/Localities")/(FString(Names[Site])+TEXT(".wft"));
+    if(!LoadGrid(File)) return false;
+    Zone=Site; Shift=Offset;
+    TintWater(Root);
+    BuildMesh(World);
+    UE_LOG(LogTemp,Display,TEXT("Watchfloor mapped coast %s %d x %d"),Names[Site],W,H);
+    return true;
+}
+
+bool FCoastGrid::LoadGrid(const FString& File)
+{
     TArray<uint8> Buffer;
     if(!FFileHelper::LoadFileToArray(Buffer,*File) || Buffer.Num()<=20 ||
         FMemory::Memcmp(Buffer.GetData(),"WFL1",4)!=0) return false;
@@ -265,10 +303,7 @@ bool FCoastGrid::Attach(FFlightWorld& World,int Site,FVector2D Offset)
         Left < -50000 || Left>50000 || Top < -50000 || Top>50000) return false;
     Samples.SetNumUninitialized(NX*NY*5);
     if(!FCompression::UncompressMemory(NAME_Zlib,Samples.GetData(),Samples.Num(),Src+20,Buffer.Num()-20)) return false;
-    W=NX; H=NY; Zone=Site; Shift=Offset;
-    TintWater(Root);
-    BuildMesh(World);
-    UE_LOG(LogTemp,Display,TEXT("Watchfloor mapped coast %s %d x %d"),Names[Site],W,H);
+    W=NX; H=NY;
     return true;
 }
 
@@ -355,6 +390,8 @@ void FCoastGrid::Decorate(FFlightWorld& World) const
             }
         }
     }
+#include "HainanLanes.inl"
+#include "ReefEnds.inl"
     for(int I=0;I<Roads;++I)
     {
         const float* R=Values.GetData()+Roofs*6+I*5;
@@ -372,13 +409,23 @@ void FCoastGrid::Decorate(FFlightWorld& World) const
             // stopping short of the end hall and its raised plinth.
             const bool Approach=Zone==5 && P.X> -199. && P.X< -90. &&
                 P.Y> -128. && P.Y< -42. && Width==6.;
-            if(!Approach && Reserved(P.X,P.Y)) continue;
+            // The mapped perimeter lane runs outside the eastern face of
+            // the second clearing. The rectangular building setback used
+            // to clip the last 107 m out of this uninterrupted bend.
+            const bool Perimeter=Zone==0 && Width==6. && P.X>2229. && P.X<2240. &&
+                P.Y>227. && P.Y<341. && FMath::Min(A.X,B.X)>2227.;
+            if(!Approach && !Perimeter && Reserved(P.X,P.Y)) continue;
             const auto M=P+By;
             const double Z=Height(M.X,M.Y);
             if(Z<-.07 || Z>95.) continue;
             ++Segments;
-            World.Box(M+FVector(0,0,Z-.45),{Axis.Size()/Steps+.47,Width,1.06},
-                      Color(Width>5.8?0x595f60:0x72756e),Yaw);
+            const double Length=Axis.Size()/Steps+.47;
+            const auto Tint=Color(Width>5.8?0x595f60:0x72756e);
+            if((Zone==1 || Zone==5) && !Approach &&
+                LayLane(P,Axis.GetSafeNormal(),Length,Width,Tint)) continue;
+            if(Zone==0 && FMath::Abs(Z)<.001 &&
+                FinishReefLane(P,Axis.GetSafeNormal(),Length,Width,Tint)) continue;
+            World.Box(M+FVector(0,0,Z-.45),{Length,Width,1.06},Tint,Yaw);
             // Weathered pale slabs along the lagoon road. The original
             // roadbed stays in place under the narrow sealed margins.
             if(Zone==0 && Width==6. && P.Y>29. && P.Y<339. &&

@@ -32,7 +32,7 @@ def coast_views():
         'subi': ('Subi Reef', 1560., 880., 8650.),
         'scarborough': ('Scarborough Shoal', -5200., -5100., 20900.),
         'yulin': ('Yulin coast', 0., 0., 8800.),
-        'batanes': ('Batanes', 200., 2740., 15600.),
+        'batanes': ('Batanes', 1500., 3470., 20280.),
     }
     for key, lon, lat, bearing, *_ in PLACES:
         name, x, y, width = areas[key]

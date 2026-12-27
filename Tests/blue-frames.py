@@ -107,6 +107,12 @@ for pair, (t, eye, name, phase, px, py, pz, gear, radius, minimum) in enumerate(
         assert rows[name] == rec['target'] and meshes[name] == rec['model']
         for uid, row in rows.items():
             model = meshes[uid]
+            # Check actual native section counts, not just a switch in
+            # the view. The same paused pair must carry the same service.
+            support = {'hold': 'ready', 'parked': 'turnaround'}.get(row['phase'], '')
+            assert row['support'] == model['support'] == support, (j, uid, row, model)
+            assert model['standVertices'] == {'ready': 6560, 'turnaround': 31425, '': 0}[support]
+            assert abs(model['standZ'] - (-.064 if support and t > 12000 else 0.)) < .002
             assert model['copy'], (j, uid, 'spinning-to-parked rotor or shared stage material')
             assert model['hidden'] == (uid == name and j == i + 1)
             assert model['bound'] and abs(model['weather'] - rec['weather']) < .0021
@@ -130,6 +136,13 @@ for pair, (t, eye, name, phase, px, py, pz, gear, radius, minimum) in enumerate(
     x, y = round(live['u'] * width), round(live['v'] * height)
     assert .3 < live['u'] < .7 and .3 < live['v'] < .7
     delta = np.abs(read(i) - read(i + 1))
+    if i in (1, 3):
+        # Inside the projected pickup and below the wing, clear of the
+        # aircraft centre. A held truck must disappear with its aircraft.
+        left, right, top, bottom = (297, 433, 480, 525) if i == 1 else (6, 209, 419, 506)
+        bed = delta[round(top * scale):round(bottom * scale), round(left * scale):round(right * scale)]
+        pixels = np.count_nonzero(bed > 12) / scale**2
+        assert pixels > 275, (i, pixels, 'missing holding-pad pickup')
     r = round(radius * scale)
     nearby = delta[max(0, y-3*r):y+3*r, max(0, x-3*r):x+3*r]
     signal = delta[y-r:y+r, x-r:x+r]

@@ -35,6 +35,21 @@ int main()
         Pick.Clear();
         assert(Pick.Selected<0 && Pick.Focus<0 && !Pick.Waiting);
     }
+    // A site and a requirement lie behind the aircraft. A nearer satellite
+    // must not steal the click on release, and hidden collectors cannot win.
+    Pick.BeginFrame(); Pick.Add(0,412,365); Pick.Add(7,411,365);
+    Pick.HitSite=2; Pick.HitPir=1;
+    assert(Pick.MarkerPending() && !Pick.HasPin(Pick.HitAircraft));
+    Pick.HitAircraft=0;
+    assert(Pick.HasPin(Pick.HitAircraft));
+    Pick.Start(411,365);
+    Pick.BeginFrame(); Pick.Add(0,413,365); Pick.Add(7,411,365);
+    assert(!Pick.MarkerPending() && Pick.HitAircraft<0);
+    assert(Pick.Nearest(411,365)==7 && Pick.Released(411,365)==0);
+    assert(Pick.Released(389,365)<0);
+    Pick.BeginFrame(); Pick.Add(7,411,365);
+    assert(!Pick.HasPin(0) && Pick.Released(411,365)<0);
+    Pick.Start(411,365); assert(Pick.Released(411,365)==7);
     for(float Width:{1440.f,1600.f,2100.f}) for(float Height:{900.f,1100.f})
         for(bool Alert:{false,true}) for(bool Plane:{false,true}) for(int N:{0,1,2}) {
             const auto R=FTrackSelection::Card(Width,Height,Alert,Plane,N);

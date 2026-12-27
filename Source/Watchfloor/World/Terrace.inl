@@ -2,29 +2,52 @@
 // features are the pale roofs, crossing streets and the ends of the paved
 // fingers. Individual facade bays, parked cars and roof plant are illustrative.
 {
-    // The short parking spurs terminate in round heads. Leave gaps across
-    // the traversing lanes and the wider slab halfway along the flight line.
+    // The four empty bays beside the southern cross taxiway have different
+    // widths at the head and at the taxiway. Keep their ends clear of the
+    // through lane. All dimensions here are approximate local metres.
+    struct FParkingSpur { double X,Tip,HeadWidth,StemWidth,Shoulder; bool Square; };
+    auto PaveSpur=[&](const FParkingSpur& Pad)
+    {
+        const double X=Pad.X, Radius=Pad.HeadWidth*.5;
+        const double Head=Pad.Square?Pad.Tip:Pad.Tip+Radius;
+        const FLinearColor Base=Cement*(.92f+.20f*Noise(X,Head,100.));
+        if(Pad.Shoulder>0.)
+        {
+            const double Stem=Pad.StemWidth*.5;
+            const double A=Pad.Shoulder-2., B=Pad.Shoulder+2.;
+            Apron(X-Radius,X+Radius,Head,A,Base);
+            Land.Quad({X-Radius,A,-.064},{X+Radius,A,-.064},
+                      {X+Stem,B,-.064},{X-Stem,B,-.064},Base,Paving,.76f);
+            Apron(X-Stem,X+Stem,B,255.,Base);
+        }
+        else Apron(X-Radius,X+Radius,Head,255.,Base);
+        if(!Pad.Square)
+        {
+            const int32 Start=Land.Vertex({X,Head,-.064},FVector::UpVector,Base,Paving);
+            for(int J=0;J<=12;++J)
+            {
+                const double Angle=Tau*J/24.;
+                const FVector Rim(X-Radius*FMath::Cos(Angle),Head-Radius*FMath::Sin(Angle),-.064);
+                const int32 K=Land.Vertex(Rim,FVector::UpVector,Base,Paving);
+                if(J) Land.Indices.Append({Start,K,K-1});
+            }
+        }
+        const double Stop=Pad.Square?Head+14.:Head;
+        Mark(X,(Stop+274.)*.5,.23,274.-Stop,Yellow*.79f);
+        Mark(X,Stop+1.,6.4,.21,Yellow*.83f);
+    };
     constexpr double Centres[]={337.,449.,565.,713.,763.,903.,1031.,1159.,
-        1258.,1321.,1438.,1650.,1731.,1799.,2041.,2249.,2314.,2393.};
+        1258.,1321.,1438.,1650.,1731.,1799.};
     for(double X:Centres)
     {
-        const double Head=X<1100.?218.:(X==1731. || X==2393.)?197.:209.;
+        const double Head=X<1100.?218.:X==1731.?197.:209.;
         const double Radius=(X==1650. || X==1731.)?19.:12.5;
-        const FLinearColor Base=Cement*(.92f+.20f*Noise(X,Head,100.));
-        Apron(X-Radius,X+Radius,Head,255.,Base);
-        const auto Rim=[&](double Angle)
-        {
-            return FVector(X-Radius*FMath::Cos(Angle),Head-Radius*FMath::Sin(Angle),-.064);
-        };
-        const int32 Start=Land.Vertex({X,Head,-.064},FVector::UpVector,Base,Paving);
-        for(int J=0;J<=12;++J)
-        {
-            const int32 K=Land.Vertex(Rim(Tau*J/24.),FVector::UpVector,Base,Paving);
-            if(J) Land.Indices.Append({Start,K,K-1});
-        }
-        Mark(X,(Head+274.)*.5,.23,274.-Head,Yellow*.79f);
-        Mark(X,Head+1.,6.4,.21,Yellow*.83f);
+        PaveSpur({X,Head-Radius,2.*Radius,2.*Radius,0.,false});
     }
+    constexpr FParkingSpur SouthBays[]={
+#include "SouthSpurs.inl"
+    };
+    for(const auto& Pad:SouthBays) PaveSpur(Pad);
 
     // Access roads around the hangars. Small parking courts sit directly
     // on the flatter section of the graded terrace.

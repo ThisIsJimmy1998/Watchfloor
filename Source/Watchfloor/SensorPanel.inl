@@ -32,7 +32,10 @@ bool ACoralHUD::DrawSensorPanel(const wf::Camera& C)
 {
     SensorBottom=203;
     if(MovingCue) DrawMovingCue(C);
-    const bool SmallFrame=SiteGuide && C.canCapture && DrawSiteGuide(C);
+    // Clean feeds, menus, live fixes and pending readbacks leave before this
+    // panel. Also suppress framing on the initial shutter and recovery ticks.
+    const bool SmallFrame=C.canCapture && C.site>=0 && C.field<0 && !C.freeLook && !C.orbitalPreview &&
+        Pending<0 && !PreviewFrameHold && Game.now>=Game.highWater && DrawSiteGuide(C);
     if(Button(TEXT("Info   I"),34,169,C.canCapture?87:182,34,SensorInfo?2:0,15))
         SensorInfo=!SensorInfo;
     if(C.canCapture && Button(TEXT("Frame   B"),127,169,89,34,SiteGuide?2:0,15))
@@ -48,23 +51,41 @@ bool ACoralHUD::DrawSiteGuide(const wf::Camera& C)
     // camera-session.js uses the *width* of the site at the current
     // aspect ratio. The native archive also keeps the full view as a PNG.
     const double Site=C.data["extent"].n()*FMath::Min(1.,.75*W/H);
-    if(Site<=0 || C.span<=0) return false;
+    if(!(Site>0 && C.span>0)) return false;
+    // Use only the cued site, as in the original viewfinder. The shutter
+    // resolves which PIR the evidence belongs to after the player commits.
     const double Share=Site/C.span;
-    const float HalfW=float(.5*W*Share), HalfH=float(.5*H*Share);
     const bool Box=Share<.97;
+    if((!SiteGuide && !Box && Share<=1.03) || !SiteSettled(C)) return false;
+    const float HalfW=float(.5*W*Share), HalfH=float(.5*H*Share);
+    const bool Tiny=Box && (HalfW<94 || HalfH<71);
     if(Box)
     {
         const float X0=W*.5f-HalfW,X1=W*.5f+HalfW,Y0=H*.5f-HalfH,Y1=H*.5f+HalfH;
         auto Edge=[&](float AX,float AY,float BX,float BY)
         {
-            Stroke(AX,AY,BX,BY,Ink(0x02080d,.75f),3.5f);
-            Stroke(AX,AY,BX,BY,Gold,1.5f);
+            Stroke(AX,AY,BX,BY,Ink(0x02080d,SiteGuide?.75f:.52f),SiteGuide?3.5f:3.f);
+            Stroke(AX,AY,BX,BY,SiteGuide?Gold:Ink(0xf0fbff,.84f),SiteGuide?1.5f:1.f);
         };
         // Clip at the instrument rails without moving the actual edge.
         const float Top=FMath::Max(Y0,71.f),Bottom=FMath::Min(Y1,H-90.f);
         for(float X:{X0,X1}) Edge(X,Top,X,Bottom);
         if(Y0>=71) Edge(X0,Y0,X1,Y0);
         if(Y1<=H-90) Edge(X0,Y1,X1,Y1);
+    }
+    if(!SiteGuide)
+    {
+        // A quiet label above the outline, or beside Frame when its top
+        // edge is outside the view or too close to another instrument.
+        const FString Caption=Box?TEXT("Exposure frame   ")+WatchLens::Distance(Site):
+            TEXT("Exposure collects the whole ")+WatchLens::Distance(Site)+TEXT(" frame");
+        const float Span=FMath::Min(344.f,TextWidth(Caption,14,5)+20.f);
+        const bool Above=Box && W*.5f-HalfW>=380 && H*.5f-HalfH>=236;
+        const float Left=Above?W*.5f-(Tiny?Span*.5f:HalfW):223.f;
+        const float Top=Above?H*.5f-HalfH-32.f:172.f;
+        Plate(Left,Top,Span,28,4,Ink(0x061522,.89f));
+        Label(Caption,Left+10,Top+5,14,Paper,5,0,Span-20);
+        return Tiny;
     }
     const bool Plan=Orbital || C.mode==wf::Mode::SAR || C.mode==wf::Mode::ISAR;
     // The original scale is valid for the plan products only. Keep it
@@ -91,7 +112,7 @@ bool ACoralHUD::DrawSiteGuide(const wf::Camera& C)
     }
     // At wide zoom use the true outline itself for aiming. Fixed reticle
     // brackets would otherwise straddle the site or obscure it entirely.
-    return Box && (HalfW<94 || HalfH<71);
+    return Tiny;
 }
 
 void ACoralHUD::DrawSensorDetail(const wf::Camera& C)

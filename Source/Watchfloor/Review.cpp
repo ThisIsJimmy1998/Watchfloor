@@ -1,5 +1,11 @@
 #include "CoralHUD.h"
 #include "UnrealClient.h"
+#include "InputKeyEventArgs.h"
+#include "GameFramework/PlayerController.h"
+#include "Engine/Canvas.h"
+#include "SceneView.h"
+#include "SceneManagement.h"
+#include "RenderingThread.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -374,7 +380,35 @@ void ACoralHUD::RunPreview()
         }
         if(PreviewFrame>=26) { MX=MY=-1; NotifyUntil=0; }
     }
-    if(PreviewFrame>=(PreviewStep==17?29:PreviewStep==16?8:Page==Screen::Feed || Page==Screen::Hangar || Page==Screen::Exhibit?24:5)) {
+    // The held shutter consumes three of the original nine lit draws.
+    // Keep those draws fixed so the real-time sky captures stay in phase.
+    if(PreviewFrame>=(PreviewStep==17?ReviewHoldTicks:PreviewStep==16?6:
+        Page==Screen::Feed || Page==Screen::Hangar || Page==Screen::Exhibit?24:5))
+    {
+        // Only the scripted regression watch compares pixel positions to
+        // pre-shutter builds. The camera cut discards the exposure history,
+        // restarting the AA sequence. Recover its phase on the unlit worksheet
+        // without changing the lens, the sky, or the number of AA samples.
+        if((PreviewStep==15 || PreviewStep==16) && Canvas->SceneView && Canvas->SceneView->State)
+        {
+            int32 Phase=-1;
+            ENQUEUE_RENDER_COMMAND(WatchfloorReadPhase)(
+                [State=Canvas->SceneView->State,&Phase](FRHICommandListImmediate&)
+                {
+                    Phase=int32(State->GetCurrentTemporalAASampleIndex());
+                });
+            FlushRenderingCommands();
+            if(Phase>=0)
+            {
+                // Original watch had one fewer startup input drain frame.
+                // Extra whole periods are harmless. The period itself varies
+                // with screen percentage, so never take a fixed modulo here.
+                if(PreviewStep==15) ReviewHoldTicks=29+Phase-1+9;
+                else ReviewHoldTicks=FMath::Max(29,ReviewHoldTicks-Phase);
+                UE_LOG(LogTemp,Display,TEXT("Watchfloor comparison step %d AA %d worksheet %d"),
+                       PreviewStep,Phase,ReviewHoldTicks);
+            }
+        }
         FScreenshotRequest::RequestScreenshot(false);
         PreviewFrame=0;
     }

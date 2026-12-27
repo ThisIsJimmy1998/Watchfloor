@@ -11,7 +11,7 @@ namespace CoastalReview
         {TEXT("Yulin"),0.,0.,8800.},
         {TEXT("Scarborough"),-5200.,-5100.,20900.},
         {TEXT("Subi Reef"),1560.,880.,8650.},
-        {TEXT("Batanes"),200.,2740.,15600.},
+        {TEXT("Batanes"),1500.,3470.,20280.},
         {TEXT("Yalong Bay"),440.,1318.,8250.}
     };
 }

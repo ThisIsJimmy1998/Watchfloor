@@ -71,15 +71,12 @@ public:
         if(Moved || Resized)
         {
             Camera=View;
-            Raster.Project(W,H,[&](double U,double V,double& A,double& B)
-            {
-                double Z=0.;
-                return Globe.Inverse(X+U*Width,Y+V*Height,A,B,Z);
-            },Parallel);
+            Raster.ProjectLayers(W,H,Globe.Lens,Globe.Longitude,X-Globe.Origin.X,Y-Globe.Origin.Y,
+                                 Width,Height,Parallel);
         }
         // The display upload owns its bytes until the render thread consumes
         // them. Reuse one texture at each viewport size, including replays.
-        static const WatchWeather::FRelief Detail;
+        const auto& Detail=WatchWeather::FRelief::Shared();
         if(!Pending) Pending=MakeShared<TArray<FColor>,ESPMode::ThreadSafe>();
         Pending->SetNumUninitialized(W*H);
         auto* Target=Pending->GetData();
@@ -114,7 +111,7 @@ public:
     }
 };
 
-void ACoralHUD::PlotWeather(float X,float Y,float Width,float Height)
+void ACoralHUD::PrepareWeather(float X,float Y,float Width,float Height)
 {
     if(!Chart.Weather || !Game.rules.weather["flow"].object() || Width<=0.f || Height<=0.f)
     {
@@ -128,5 +125,4 @@ void ACoralHUD::PlotWeather(float X,float Y,float Width,float Height)
     const int32 Speed=DeskInk::Rates[FMath::Clamp(Rate,0,int32(UE_ARRAY_COUNT(DeskInk::Rates))-1)];
     WeatherMap=WeatherLayer->Draw(Game.rules,Globe,Game.now,Rewinding?-Speed:Speed,Chart.Hidden || Chart.Snapshot,
                                    Chart.Snapshot,X,Y,Width,Height,WeatherMap);
-    if(WeatherMap) DrawTexture(WeatherMap,X*S,Y*S,Width*S,Height*S,0,0,1,1);
 }

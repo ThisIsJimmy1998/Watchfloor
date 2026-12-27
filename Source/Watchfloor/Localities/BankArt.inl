@@ -250,6 +250,9 @@ namespace BankScenery
         const auto& Vertices=Ground->ProcVertexBuffer;
         for(int K=0;K+2<Indices.Num();K+=3)
         {
+            // West of the Batan grid, kilometre-wide ocean cells would
+            // stretch the narrow surf band across open water.
+            if(Batan && Vertices[Indices[K]].Position.X< -6500.*100.) continue;
             FVector P[3];
             int Above=0;
             for(int I=0;I<3;++I)

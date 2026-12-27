@@ -68,6 +68,12 @@
         const FVector Ridge=Foot+Up*Pitch, Apex=DX-U*Setback;
         const double Eave=Small || Flat?0.:FMath::Min(.55,.058*W);
         const FVector A=DX-U*Eave,B=DY-V*Eave;
+        // Older corrugated and coated roofing scatters light over a wider
+        // angle than fresh sheet metal. Use a separate per-lot stream so
+        // appearance changes never move a window, door or navigation light.
+        FRandomStream Patina(int32((Key^0x35f67a91u)&0x7fffffffu));
+        const bool Fresh=Patina.FRand()<(Shed?.34f:.14f);
+        const float Matte=Fresh?Patina.FRandRange(.45f,.55f):Patina.FRandRange(.61f,.77f);
         const FLinearColor Trim=Metal*.46f;
         const FLinearColor Pane=Color(0x34484c)*Finish.FRandRange(.57f,1.14f);
 
@@ -101,16 +107,17 @@
             {
                 const double M0=S*(2.*I/Count-1.), M1=S*(2.*(I+1)/Count-1.);
                 const float Tone=Count>1?Finish.FRandRange(.78f,1.10f):1.f;
+                const float SheetFinish=Matte+Patina.FRandRange(-.036f,.036f);
                 Solid.Quad(Ridge+Apex*M0,Ridge+Apex*M1,Edge+DX*M1,Edge+DX*M0,
-                    Metal*Tone*(Small && ((Key>>6)%6u)==0u && S<0.?.76f:1.f),Paint,.51f);
+                    Metal*Tone*(Small && ((Key>>6)%6u)==0u && S<0.?.76f:1.f),Paint,SheetFinish);
             }
             if(Setback>0.)
             {
                 const FVector P=Foot+S*(DX-DY),Q=Foot+S*(DX+DY);
                 const FVector Normal=FVector::CrossProduct(Q-P,Tip-P).GetSafeNormal();
-                const int32 K=Solid.Vertex(P,Normal,Metal*.93f,Paint,.55f);
-                Solid.Vertex(Q,Normal,Metal*.93f,Paint,.55f);
-                Solid.Vertex(Tip,Normal,Metal*.93f,Paint,.55f);
+                const int32 K=Solid.Vertex(P,Normal,Metal*.93f,Paint,Matte+.025f);
+                Solid.Vertex(Q,Normal,Metal*.93f,Paint,Matte+.025f);
+                Solid.Vertex(Tip,Normal,Metal*.93f,Paint,Matte+.025f);
                 Solid.Indices.Append({K,K+2,K+1});
             }
             if(Middle && !Warehouse)

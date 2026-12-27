@@ -16,6 +16,21 @@ function stagesOf(world, sim) {
   return world.doctrine.stages.slice(0, 3).map((st, i) => ({...st, from: edges[i], until: edges[i + 1], orders: sim.red.filter(r => r.stage === st.key)}));
 }
 
+// Final-only native view of the same orders as the printable outbrief.
+// Keep the original stage estimate and issue times, not effect onset times.
+export function redOrders(world,game,t) {
+  if(t!==world.duration) throw new Error('The watch is still running.');
+  const {role,objective}=world.doctrine.commander;
+  return {role,objective,reviews:game.sim.reviews,capacity:world.meta.red_capacity,
+    stages:stagesOf(world,game.sim).map(({name,intent,from,until,orders})=>({
+      name,intent,from:dtg(from),until:dtg(until),count:orders.length,
+      estimate:orders.length?orders[0].estimate.lines.join(' '):'',
+      moves:orders.flatMap(order=>order.moves.map(({label,target,rationale,effect})=>({
+        issued:dtg(order.t),label,target:String(target),rationale,effect
+      })))
+    }))};
+}
+
 const esc = s => String(s ?? '').replaceAll('\0','�').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const STATE = {STRONG: 'Strong: identified at the level asked', MODERATE: 'Moderate: identified, below the level asked', WEAK: 'Weak: detected, not identified', NONE: 'None'};
 

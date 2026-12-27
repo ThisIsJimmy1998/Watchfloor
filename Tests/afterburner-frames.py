@@ -26,6 +26,37 @@ def read(index):
     return json.loads(path.with_suffix('.json').read_text()), rgb
 
 
+def flat_exhaust(shot, background, x, y, scale):
+    # The jet behind the second F22 lip is pink. Its red and blue channels
+    # both rise relative to the paired empty runway, while green stays lower.
+    r,g,b = shot.transpose(2, 0, 1)
+    dr,dg,db = (shot-background).transpose(2, 0, 1)
+    hot = (r > 155) & (dr > 34)
+    pink = hot & (r-g > 22) & (b-g > 4) & (r >= b) & (db > 34) & (dr-dg > 14)
+
+    def window(left, right, height, offset=0):
+        return np.s_[y+round((offset-height)*scale):y+round((offset+height)*scale),
+                     x+round(left*scale):x+round(right*scale)]
+
+    plume = pink[window(36,74,19)]
+    count = int(plume.sum()/scale**2)
+    assert count > 350, 'missing flat jet colour'
+    # Retain the warm core test. Demand a continuous connection along the
+    # nozzle axis and reject isolated bright pixels or a shifted background.
+    link = (pink | (hot & (r-b > 22)))[window(0,66,14)]
+    assert link.sum(axis=0).min() >= 5*scale, 'disconnected jet'
+    yy,xx = np.nonzero(plume)
+    assert abs((yy.mean()+.5-plume.shape[0]*.5)/scale) < 5, 'vertical shift'
+    assert abs((xx.mean()+.5-plume.shape[1]*.5)/scale) < 6, 'horizontal shift'
+    for margin in (window(36,74,19,-44), window(36,74,19,44), window(157,195,19)):
+        assert pink[margin].sum() < 20*scale**2, 'misplaced glow'
+    # Require a taper beyond the original 38-pixel region. A bright block or
+    # an inserted patch inside just that test window cannot satisfy this.
+    near, far, clear = (dr[window(start,start+14,5)].mean() for start in (45,119,178))
+    assert near > far+25 and far > clear+25 and abs(clear) < 24, 'plume decay'
+    return count
+
+
 # Outlet offsets are relative to the existing test's 3 m projection anchor.
 # Their scale is fixed by the player camera and the deterministic runway poses.
 failed = []
@@ -55,6 +86,9 @@ for step, aircraft, offsets, high in [
 
     counts = [area(o) for o in offsets]
     tail = area(offsets[-1] + (-56 if step == 15 else 55), 19)
+    if step == 3:
+        x = round(w*contact['u'] + 273*scale)
+        tail = flat_exhaust(shot, reference, x, y, scale)
     print(f"QA-{step:02} {aircraft} {row['phase']}   lips {counts}   plume {tail}")
     if step == 15:
         if max(*counts, tail) >= 35:

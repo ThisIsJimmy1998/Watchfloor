@@ -1,8 +1,48 @@
 #pragma once
 #include "WeatherField.h"
+#include "ChartLens.h"
 
 namespace WatchWeather
 {
+inline float ForecastWeight(float Range)
+{
+    return 1.f-Smooth(12.f,25.f,Range);
+}
+
+// Scale the camera, preserving each screen ray on a concentric shell.
+inline FChartLens ShellProjection(FChartLens Lens,double Height)
+{
+    if(Height==0.) return Lens;
+    const double Scale=Lens.Earth/(Lens.Earth+Height*Lens.Km);
+    Lens.Depth*=Scale;
+    Lens.Up*=Scale;
+    Lens.Offset=Lens.Depth*Lens.Depth+Lens.Up*Lens.Up-Lens.Earth*Lens.Earth;
+    return Lens;
+}
+
+// Single-plane callers use the surface at long range, and the original
+// forecast height where the chart completely covers natural clouds.
+inline FChartLens ForecastProjection(FChartLens Lens)
+{
+    return ShellProjection(Lens,9.*ForecastWeight(float(Lens.Distance)));
+}
+
+// world.js uses a 9 km forecast, clouds at radius 1.0012 and shadows
+// on the ground. Keep three separate rays when viewing all three layers.
+// At the limb the chart can still be visible beyond the clouds or ground.
+struct FWeatherRays
+{
+    float CloudX=-2.f,CloudY=0.f,GroundX=-2.f,GroundY=0.f;
+    void Trace(const FChartLens& Ground,const FChartLens& Cloud,double X,double Y,double Longitude)
+    {
+        double U,V,Z;
+        if(!Cloud.Inverse(X,Y,Longitude,U,V,Z)) return;
+        CloudX=float(U*Columns-.5); CloudY=float(V*Rows-.5);
+        if(!Ground.Inverse(X,Y,Longitude,U,V,Z)) return;
+        GroundX=float(U*Columns-.5); GroundY=float(V*Rows-.5);
+    }
+};
+
 // Reproduce world.js's seeded 256-square relief and averaged slope levels.
 // This small tile supplies billow detail only. It never moves a rain band.
 struct FRelief
@@ -74,6 +114,32 @@ struct FRelief
         auto Read=[&](int A,int B){return Mip[Level][(A&(N-1))+(B&(N-1))*N];};
         return Interpolate(Interpolate(Read(I,J),Read(I+1,J),X-I),
             Interpolate(Read(I,J+1),Read(I+1,J+1),X-I),Y-J);
+    }
+    static const FRelief& Shared()
+    {
+        static const FRelief Sheet;
+        return Sheet;
+    }
+
+    // world.js uses the same noise atlas for wind bands and water. The
+    // shader's vUv increases northward, unlike the decoded daytime mosaic.
+    struct FSwell {float Flow=0.f,Ripple=0.f;};
+    FSwell SeaState(float U,float V,float PixelsPerDegree) const
+    {
+        const float North=(1.f-V)*.5f;
+        const float Footprint=std::log2(256.f/(360.f*std::max(.01f,PixelsPerDegree)));
+        auto Tap=[&](float X,float Y,float LevelOffset)
+        {
+            const float Level=std::clamp(Footprint+LevelOffset,0.f,8.f);
+            const int M=int(Level);
+            const auto P=Fetch(X,Y,M);
+            return Level==M ? P : Interpolate(P,Fetch(X,Y,M+1),Level-M);
+        };
+        // Log2 of 9 and length(101,42) select the two original mip levels.
+        const auto Swell=Tap(U*9.f,North*9.f,3.1699250f);
+        const auto Ripples=Tap(101.f*U+42.f*North+.1f*Swell.B,
+                               101.f*North-42.f*U+.1f*Swell.A,6.7732664f);
+        return {Swell.B+.45f*Ripples.B,Ripples.A};
     }
     struct FDetail {float East,North,Billow;};
     FDetail Billows(float X,float Y,float U,float V,float Scale,bool Fine) const
@@ -175,7 +241,7 @@ struct FSky
          double Seconds,float Range,float Flash):
          Pair(Slots),Relief(Tile),Time(float(Seconds)),Flashes(Flash)
     {
-        ChartMix=1.f-Smooth(12.f,25.f,Range);
+        ChartMix=ForecastWeight(Range);
         Opacity=.54f+.24f*Smooth(54.f,195.f,Range);
         // In the same geodetic frame as ChartSun, evaluated at the watch
         // instant so winter, summer, replay and the poles share one terminator.
@@ -248,51 +314,63 @@ struct FSky
         const float K=Smooth(0.f,.004f,T)*(1.f-Smooth(.004f,.027f,T));
         return Flashes*K*Smooth(.72f,.92f,Density)*std::exp(-23.f*(DX*DX+DY*DY));
     }
-    FInk Paint(float I,float J,float D,float Delta,float Scale,bool Cinema) const
+    FInk Paint(float I,float J,float D,float Delta,float Scale,bool Cinema,const FWeatherRays* Rays=nullptr) const
     {
         FInk Result{};
-        if(ChartMix<1.f)
+        if(ChartMix<1.f && (!Rays || Rays->CloudX>=-1.f))
         {
+            if(Rays) {I=Rays->CloudX; J=Rays->CloudY;}
             const float Lon=(I+.5f)*(360.f/Columns)-180.f,Lat=90.f-(J+.5f)*(180.f/Rows);
             const float S=std::sin(Lat*float(Radians)),C=std::cos(Lat*float(Radians));
             const float Hour=SunLon-Lon*float(Radians),Noon=SunCos*std::cos(Hour);
             const float Sun=SunSin*S+Noon*C,LE=SunCos*std::sin(Hour),LN=SunSin*C-Noon*S;
-            auto TowardSun=[&](float Dist,float Cosine)
+            auto TowardSun=[&](float EastStep,float NorthStep,float C0,float Dist,float Cosine,float U,float V)
             {
-                const float DX=LE*Dist/std::max(Cosine,C),DY=LN*Dist;
-                const float X=I+DX*(Columns/360.f),Y=J-DY*(Rows/180.f);
+                const float DX=EastStep*Dist/std::max(Cosine,C0),DY=NorthStep*Dist;
+                const float X=U+DX*(Columns/360.f),Y=V-DY*(Rows/180.f);
                 const int K=int(std::floor(X)),L=int(std::floor(Y));
-                const int U=K>>5,V=L>>5;
+                const int TileX=K>>5,TileY=L>>5;
                 // Only the outermost shadow rays can leave the visible tiles.
-                for(int Y0=V;Y0<=((L+1)>>5);++Y0)
-                for(int X0=U;X0<=((K+1)>>5);++X0)
+                for(int Y0=TileY;Y0<=((L+1)>>5);++Y0)
+                for(int X0=TileX;X0<=((K+1)>>5);++X0)
                 {
                     const int N=FDeck::TileAt(X0,Y0);
                     if(!Pair.A.Ready[N] || !Pair.B.Ready[N]) return FBank{};
                 }
-                float NearLon=Lon+DX;
+                float NearLon=(U+.5f)*(360.f/Columns)-180.f+DX;
                 if(NearLon>=180.f) NearLon-=360.f;
                 if(NearLon< -180.f) NearLon+=360.f;
-                return Bank(NearLon,Lat+DY,Pair.Sample(X,Y),Scale,false);
+                return Bank(NearLon,90.f-(V+.5f)*(180.f/Rows)+DY,Pair.Sample(X,Y),Scale,false);
             };
-            if(Sun>0.f)
+            if(!Rays || Rays->GroundX>=-1.f)
             {
-                const float Path=.00240144f/(std::sqrt(Sun*Sun+.00240144f)+Sun);
-                const auto Under=TowardSun(Path/float(Radians),.12f);
-                Result.A=.49f*Under.Alpha*(.64f+.36f*Under.Height)*(Opacity/.78f)*(1.f-ChartMix);
+                const float U=Rays?Rays->GroundX:I,V=Rays?Rays->GroundY:J;
+                const float Phi=(90.f-(V+.5f)*(180.f/Rows))*float(Radians);
+                const float H=SunLon-((U+.5f)*(360.f/Columns)-180.f)*float(Radians);
+                const float GroundS=Rays?std::sin(Phi):S,GroundC=Rays?std::cos(Phi):C;
+                const float LocalNoon=Rays?SunCos*std::cos(H):Noon;
+                const float GroundSun=SunSin*GroundS+LocalNoon*GroundC;
+                if(GroundSun>0.f)
+                {
+                    const float Path=.00240144f/(std::sqrt(GroundSun*GroundSun+.00240144f)+GroundSun);
+                    const auto Under=TowardSun(Rays?SunCos*std::sin(H):LE,SunSin*GroundC-LocalNoon*GroundS,
+                                               GroundC,Path/float(Radians),.12f,U,V);
+                    Result.A=.49f*Under.Alpha*(.64f+.36f*Under.Height)*(Opacity/.78f)*(1.f-ChartMix);
+                }
             }
-            const auto Cloud=Bank(Lon,Lat,D,Scale,true);
+            const float CloudDensity=Rays?Pair.Sample(I,J):D;
+            const auto Cloud=Bank(Lon,Lat,CloudDensity,Scale,true);
             if(Cloud.Alpha>.004f)
             {
                 const auto Next=(Sun< -.145f || Cloud.Height>=.97f)?FBank{}:
-                    TowardSun(Mix(.078f,.018f,Smooth(.02f,.72f,Sun)),.18f);
+                    TowardSun(LE,LN,C,Mix(.078f,.018f,Smooth(.02f,.72f,Sun)),.18f,I,J);
                 const float Lee=Smooth(.03f,.4f,Next.Height-Cloud.Height)*Next.Alpha;
                 const float Lit=std::clamp(.23f+.86f*Cloud.Height+1.32f*(Cloud.DX*LE+Cloud.DY*LN)-.83f*Lee,.03f,1.35f);
                 const float Twilight=std::exp(-std::abs(Sun-.015f)*11.f);
                 const float High=Smooth(-.10f,.18f,Sun+.045f*Cloud.Height);
                 const float Glow=.64f+.42f*Cloud.Height;
                 const float Beam=Lit*High*(.33f+.67f*std::sqrt(std::max(0.f,Sun)));
-                const float Flash=Pulse(Lon,Lat,D,Cloud);
+                const float Flash=Pulse(Lon,Lat,CloudDensity,Cloud);
                 Result.Over(FInk::Display(Mix(.012f,.072f,High)*Glow+Mix(1.18f,1.74f,Twilight)*Beam+.39f*Flash,
                     Mix(.021f,.124f,High)*Glow+Mix(1.2f,.43f,Twilight)*Beam+.46f*Flash,
                     Mix(.046f,.21f,High)*Glow+Mix(1.23f,.09f,Twilight)*Beam+.77f*Flash,
@@ -344,13 +422,15 @@ struct FRaster
 {
     struct FPoint {float X=-2.f,Y=0.f,Scale=0.f,D=0.f;};
     std::vector<FPoint> Screen;
+    std::vector<FWeatherRays> Rays;
     int Width=0,Height=0;
     FPair Pair;
     FDeck::FMask Needed{};
     template<class TProject,class TParallel>
-    void Project(int W,int H,TProject Inverse,TParallel Parallel)
+    void Project(int W,int H,TProject Inverse,TParallel Parallel,bool Layers=false)
     {
         Width=W; Height=H;
+        if(!Layers) Rays.clear();
         Screen.resize(W*H);
         Parallel(H,[&](int J){
             for(int I=0;I<W;++I)
@@ -390,6 +470,91 @@ struct FRaster
                 P.Scale=std::log2(std::max(1.e-5f,Cell*(360.f/Columns)*256.f));
             }
         });
+    }
+    template<class TParallel>
+    void ProjectLayers(int W,int H,const FChartLens& Ground,double Longitude,double Left,double Top,
+                       double SpanX,double SpanY,TParallel Parallel)
+    {
+        const bool ChartOnly=ForecastWeight(float(Ground.Distance))>=1.f;
+        const auto Sheet=ChartOnly?ForecastProjection(Ground):ShellProjection(Ground,9.);
+        Project(W,H,[&](double U,double V,double& A,double& B){
+            double Z;
+            return Sheet.Inverse(Left+U*SpanX,Top+V*SpanY,Longitude,A,B,Z);
+        },Parallel,!ChartOnly);
+        if(ChartOnly) return;
+        const auto Cloud=ShellProjection(Ground,.12/Ground.Km);
+        Rays.resize(W*H);
+        // Parallax varies smoothly on the globe's face. Interpolate just
+        // the displacement across small blocks, retaining the exact chart
+        // coordinate per pixel. Trace the limb, poles and seam directly.
+        constexpr int Step=8;
+        const int Bands=(H+Step-1)/Step;
+        std::vector<FDeck::FMask> Extras(Bands);
+        Parallel(Bands,[&](int Row){
+            // The projected sheet already reserves a whole tile around
+            // its samples. At the poles the cloud or ground intersection
+            // can reach farther. Mark extra tiles in a private row mask.
+            auto Mark=[&](const FPoint& P,float X,float Y){
+                if(X< -1.f || (std::abs(X-P.X)<29.f && std::abs(Y-P.Y)<29.f)) return;
+                const int I=int(std::floor(X)),J=int(std::floor(Y));
+                for(int V=J>>5;V<=((J+1)>>5);++V)
+                    for(int U=I>>5;U<=((I+1)>>5);++U)
+                        Extras[Row][FDeck::TileAt(U,V)]=1;
+            };
+            const int TopRow=Row*Step, Bottom=std::min(H-1,TopRow+Step-1);
+            for(int Start=0;Start<W;Start+=Step)
+            {
+                const int End=std::min(W-1,Start+Step-1);
+                auto RayAt=[&](int I,int J){
+                    FWeatherRays Ray;
+                    Ray.Trace(Ground,Cloud,Left+(I+.5)*SpanX/W,Top+(J+.5)*SpanY/H,Longitude);
+                    return Ray;
+                };
+                bool Safe=Start<End && TopRow<Bottom;
+                auto Shift=[&](int I,int J){
+                    const auto& P=Screen[J*W+I];
+                    if(P.X< -1.f || P.Scale>7.25f) {Safe=false;return FWeatherRays{};}
+                    auto R=RayAt(I,J);
+                    if(R.GroundX< -1.f || R.GroundY<65.f || R.GroundY>Rows-65.f) Safe=false;
+                    R.CloudX-=P.X; R.CloudY-=P.Y; R.GroundX-=P.X; R.GroundY-=P.Y;
+                    if(std::abs(R.GroundX)>5.f || std::abs(R.GroundY)>5.f ||
+                       std::abs(R.CloudX)>5.f || std::abs(R.CloudY)>5.f) Safe=false;
+                    return R;
+                };
+                const auto A=Shift(Start,TopRow),B=Shift(End,TopRow),C=Shift(Start,Bottom),D=Shift(End,Bottom);
+                auto Near=[&](FWeatherRays P){
+                    return std::abs(P.GroundX-A.GroundX)<.09f && std::abs(P.GroundY-A.GroundY)<.09f;
+                };
+                Safe=Safe && Near(B) && Near(C) && Near(D);
+                auto Blend=[](FWeatherRays U,FWeatherRays V,float F){
+                    return FWeatherRays{Mix(U.CloudX,V.CloudX,F),Mix(U.CloudY,V.CloudY,F),
+                                        Mix(U.GroundX,V.GroundX,F),Mix(U.GroundY,V.GroundY,F)};
+                };
+                for(int J=TopRow;J<=Bottom;++J)
+                {
+                    const float F=float(J-TopRow)/std::max(1,Bottom-TopRow);
+                    const auto L=Blend(A,C,F),R=Blend(B,D,F);
+                    for(int I=Start;I<=End;++I)
+                    {
+                        const int K=J*W+I;
+                        const auto& P=Screen[K];
+                        if(P.X< -1.f) {Rays[K]=FWeatherRays{};continue;}
+                        if(!Safe)
+                        {
+                            const auto Exact=RayAt(I,J);
+                            Rays[K]=Exact;
+                            Mark(P,Exact.CloudX,Exact.CloudY);
+                            Mark(P,Exact.GroundX,Exact.GroundY);
+                            continue;
+                        }
+                        const auto Delta=Blend(L,R,float(I-Start)/(End-Start));
+                        Rays[K]={P.X+Delta.CloudX,P.Y+Delta.CloudY,P.X+Delta.GroundX,P.Y+Delta.GroundY};
+                    }
+                }
+            }
+        });
+        for(const auto& Extra:Extras)
+            for(int K=0;K<FDeck::Count;++K) Needed[K]|=Extra[K];
     }
     template<class TSave,class TParallel>
     void Paint(const FWeather& Field,const FRelief& Relief,double Epoch,double Seconds,float Range,
@@ -433,7 +598,7 @@ struct FRaster
                 const auto& X=Screen[J*Width+(I^1)];
                 const auto& Y=Screen[(J^1)*Width+I];
                 const float Delta=(X.X< -1.f?0.f:std::abs(P.D-X.D))+(Y.X< -1.f?0.f:std::abs(P.D-Y.D));
-                Save(K,Sky.Paint(P.X,P.Y,P.D,Delta,P.Scale,Cinema));
+                Save(K,Sky.Paint(P.X,P.Y,P.D,Delta,P.Scale,Cinema,Rays.empty()?nullptr:&Rays[K]));
             }
         });
     }

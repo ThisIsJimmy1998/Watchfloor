@@ -93,6 +93,12 @@ def correlation(a,b):
 def rays(lat0,lon0,whole,distance):
     if whole: y,x=np.mgrid[178:974,626:1422]
     else: y,x=np.mgrid[7:1145:3,7:2041:3]
+    if args.uhd:
+        # Keep the same registered patch of Earth. Select centres of the
+        # settled 2880 x 1620 plate before sampling the physical display.
+        # Leave the fixed 2048 x 1152 star coordinates in sky() alone.
+        x=(np.floor((x+.5)*2880/width)+.5)*width/2880-.5
+        y=(np.floor((y+.5)*1620/height)+.5)*height/1620-.5
     # Trace camera rays into a sphere centred at the origin. At close
     # range its forward target is on the surface, from an oblique angle.
     c,s=np.cos(0. if whole else .64),np.sin(0. if whole else .64)

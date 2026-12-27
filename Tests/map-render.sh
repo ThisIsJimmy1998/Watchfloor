@@ -18,8 +18,9 @@ prior="$(cat Saved/QA/MapRun.txt 2>/dev/null || true)"
 if grep -E 'Error:|Ensure condition failed|Failed to compile Material' "$log"; then exit 1; fi
 grep 'Map check completed with 28 frames' "$log"
 id="$(cat Saved/QA/MapRun.txt)"
-[[ "$id" =~ ^[a-fA-F0-9]{32}$ && "$id" != "$prior" ]]
+[[ "$id" =~ ^[a-fA-F0-9]{32}$ && "$id" != "$prior" ]] || { echo "Invalid or stale test run ID" >&2; exit 1; }
 run="Saved/QA/MapRun/$id"
 test -d "$run"
 test ! -e "$run/Failure.txt"
 "${PYTHON:-python3}" -B Tests/map-frames.py "$run" "$@"
+"${PYTHON:-python3}" -B Tests/chart-visibility.py "$run" "$@"

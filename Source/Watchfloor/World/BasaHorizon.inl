@@ -41,4 +41,57 @@ if(Scene==0)
         }
     }
     UE_LOG(LogTemp,Display,TEXT("Watchfloor Basa forest edge %d trees"),Added);
+
+    // Narrow tree silhouettes beyond the measured valley crop. WFH1 uses
+    // the original WorldCover and DEM tiles, with local WRI height samples.
+    // Keep the mesh separate from terrain elevation and from the near RNG.
+    auto AddRidgeCrowns=[&]() -> int32
+    {
+        TArray<uint8> RidgeFile;
+        const FString RidgePath=FPaths::ProjectContentDir()/TEXT("Art/Relief/Basa.wfh");
+        if(!FFileHelper::LoadFileToArray(RidgeFile,*RidgePath) || RidgeFile.Num()<8 ||
+           FMemory::Memcmp(RidgeFile.GetData(),"WFH1",4)) return 0;
+        struct FCrest { int16 X,Y; uint8 Metres,Flags; };
+        static_assert(sizeof(FCrest)==6);
+        int32 N;
+        FMemory::Memcpy(&N,RidgeFile.GetData()+4,4);
+        if(N<1 || N>8192 || RidgeFile.Num()!=8+N*6) return 0;
+        auto ReadCrest=[&](int32 I)
+        {
+            FCrest C;
+            FMemory::Memcpy(&C,RidgeFile.GetData()+8+I*6,6);
+            return C;
+        };
+        // Validate the whole stream before submitting any transforms.
+        for(int32 I=0;I<N;++I)
+        {
+            const FCrest C=ReadCrest(I);
+            const int32 SideM=FMath::Abs(int32(C.Y));
+            if(C.X<6000 || C.X>22110 || SideM>16510 || (C.X<10560 && SideM<2888) ||
+               C.Metres<4 || C.Metres>28 || (C.Flags&3)>2) return 0;
+        }
+        constexpr float CrownTop[]={11.90f,13.f,11.84f};
+        for(int32 I=0;I<N;++I)
+        {
+            const FCrest C=ReadCrest(I);
+            const double X=C.X,Y=C.Y;
+            const auto Species=FFieldGrove::EPlant(C.Flags&3);
+            const float Heading=((C.Flags>>2)&31)*11.25f;
+            // GLO-30 already includes some of the upper canopy. Retain
+            // a partial envelope above it and sit the root in the mesh.
+            const float Vertical=(.70f*C.Metres+.42f)/CrownTop[Species];
+            const float Spread=1.38f*FMath::Clamp(.49f+.53f*Vertical,.59f,1.38f);
+            Plants.Plant(Species,{X,Y,SurfaceHeight(X,Y)-.42},Heading,Spread,Vertical);
+        }
+        return N;
+    };
+    const int32 RidgeCrowns=AddRidgeCrowns();
+    if(RidgeCrowns>0)
+    {
+        UE_LOG(LogTemp,Display,TEXT("Watchfloor Basa forest crest %d trees"),RidgeCrowns);
+    }
+    else
+    {
+        UE_LOG(LogTemp,Warning,TEXT("Watchfloor missing or invalid forest crest. Retaining local Basa groves."));
+    }
 }

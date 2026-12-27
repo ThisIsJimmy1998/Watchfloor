@@ -202,7 +202,7 @@ export function collectorTask(world, game, asset, t, at = aircraftAt(game.sim, a
   return {pir,stage:at.phase};
 }
 
-const hm = seconds => `${Math.floor(seconds / 3600)} h ${String(Math.floor(seconds % 3600 / 60)).padStart(2, '0')} min`;
+export const hm = seconds => `${Math.floor(seconds / 3600)} h ${String(Math.floor(seconds % 3600 / 60)).padStart(2, '0')} min`;
 
 export function planSummary(pir, o, same) {
   const {look, fuel} = o;

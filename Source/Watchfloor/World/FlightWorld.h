@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "NavigationLight.h"
 
 class AActor;
 class UWorld;
@@ -19,7 +20,7 @@ public:
 
     void Build(UWorld* World, int32 Scene);
     void Update(float TimeOfDaySeconds, float Weather01,double Elevation=100.,double SunBearing=0.,
-                bool FreeCamera=false,bool OpticalPaint=true);
+                bool FreeCamera=false,bool OpticalPaint=true,FNavigationLight Moon={});
     void Clear();
     void NavigationDeck(FVector2D Drift,double Threshold,FVector2D Gradient,double Bearing);
     void DisableSurveyForReview();
@@ -27,7 +28,11 @@ public:
     AActor* Root() const;
     void RegisterGround(UMaterialInstanceDynamic* Ground);
     double FieldSurface(double X, double Y) const;
+    void ShadeAirframe(const FString& Type,double X,double Y,double Yaw,double AGL);
+    void ShadeVehicle(double X,double Y,double Angle,double Length,double Width,double Strength);
+    void FinishRampShade();
     void Box(FVector Center, FVector Dimensions, FLinearColor Tint, float YawDeg = 0);
+    void RoadFace(TConstArrayView<FVector> Points,FVector Normal,FLinearColor Tint,bool Asphalt);
     void PavingMark(FVector Center,double Length,double Width,FLinearColor Tint,double Yaw,bool Slab=false);
     void Sphere(FVector Center, FVector Dimensions, FLinearColor Tint, float YawDeg = 0);
     // All landforms submitted before Update share one continuous terrain.

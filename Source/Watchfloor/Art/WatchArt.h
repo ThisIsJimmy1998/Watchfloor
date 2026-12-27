@@ -12,6 +12,9 @@ namespace WatchArt
     // Rebuilding a scene creates a fresh actor with its own weather state.
     inline FName StageSurface() { return FName(TEXT("WatchfloorStageSurface")); }
 
+    // Visitor body sections 1 to 4 are the existing lamp overlays.
+    inline constexpr int32 CockpitSlot=5;
+
     // The parked blades and their short exposure share one hub transform.
     void ExposePropeller(UProceduralMeshComponent* Rotor, const TCHAR* Sweep, bool Running);
 

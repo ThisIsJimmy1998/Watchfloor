@@ -78,4 +78,30 @@ int main()
     assert(Sum/Count<.5 && Boundary<.001);
     const FChartLight Dawn(Lens,1.,0.,0.);
     assert(Dawn.Rim(0.,0.,.03).R==0.f);
+
+    // Integer repeats wrap both flow fields across the antimeridian.
+    // Test broad chart views and the highest magnification separately.
+    const auto& Field=FRelief::Shared();
+    double Variation=0.,Flat=0.,Error=0.,Delta=0.;
+    const FChartLight Day(Lens,.6,0.,.8),Night(Lens,-.6,0.,-.8);
+    for(int J=0;J<128;++J) for(int I=0;I<256;++I)
+    {
+        const float U=(I+.5f)/256.f,V=(J+.5f)/128.f;
+        const auto Swell=Field.SeaState(U,V,85.f);
+        const auto Wrapped=Field.SeaState(U+1.f,V,85.f);
+        const auto Distant=Field.SeaState(U,V,.1f);
+        Error=std::max(Error,double(std::abs(Wrapped.Flow-Swell.Flow)));
+        Variation+=Swell.Flow*Swell.Flow;
+        Flat+=Distant.Flow*Distant.Flow;
+        auto Water=[&](const FChartLight& Sky,float Sun,float Sea,FRelief::FSwell Value)
+        {
+            return Sky.Surface(.62f,Sun,Sea,.12f,3.f,9.f,13.f,Value);
+        };
+        assert(Peak(Water(Day,.8f,0.f,{}),Water(Day,.8f,0.f,Swell))==0.);
+        assert(Peak(Water(Night,-.8f,1.f,{}),Water(Night,-.8f,1.f,Swell))==0.);
+        Delta+=Peak(Water(Day,.8f,1.f,{}),Water(Day,.8f,1.f,Swell));
+    }
+    std::printf("Sea flow RMS %.4f, distant %.4f, longitude wrap %.6f, day change %.3f / 255\n",
+                std::sqrt(Variation/32768.),std::sqrt(Flat/32768.),Error,Delta/32768.);
+    assert(Variation>Flat*1.5 && Error<.001 && Delta>32768.*.12 && Delta<32768.*3.);
 }

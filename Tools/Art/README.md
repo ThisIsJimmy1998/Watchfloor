@@ -4,7 +4,7 @@ The game reads the checked-in mesh exports in `Content/Art/Models`. The Unreal m
 
 ## Editing the airfield
 
-Each of the seven Blender scenes uses metres, +X forward, +Y right and +Z up. The transport aircraft sits on its wheels at grade. The hangar doors face +Y. The palm and canopy roots extend slightly below grade. The edge light uses a tagged emissive lens.
+Each of the eight Blender scenes uses metres, +X forward, +Y right and +Z up. The transport aircraft sits on its wheels at grade. The hangar doors face +Y. The two reef scenes use `reef_hangar`, which keeps the original frame and footprint and uses lower seam caps and inset ridge grilles. The palm and canopy roots extend slightly below grade. The edge light uses a tagged emissive lens.
 
 Open a scene in Blender, edit it and save it. Surface paint comes from the material's linear diffuse colour, roughness and metalness. Keep these synchronized with the Principled BSDF for consistent Blender previews. The exporter evaluates the mesh and its transforms, including objects that have been mirrored. Hide unused components from renders.
 
@@ -16,7 +16,7 @@ python Tools/Art/check.py --blender
 python Tools/Art/foliage.py --check
 ```
 
-Running `airbase.py` without `--bake` builds a fresh model from the procedural source. Adding `--blend` in that mode replaces the editable scene. The model names are `hangar`, `transport`, `windsock`, `floodlight`, `edge_light`, `grove` and `palm`. Omitting the names rebuilds all seven.
+Running `airbase.py` without `--bake` builds a fresh model from the procedural source. Adding `--blend` in that mode replaces the editable scene. The model names are `hangar`, `reef_hangar`, `transport`, `windsock`, `floodlight`, `edge_light`, `grove` and `palm`. Omitting the names rebuilds all eight.
 
 The foliage check compares all 14 small instanced meshes with fresh exports. The runtime combines them with the larger palm and broadleaf models. It draws progressively simpler crowns with increasing distance. The canopy mask records the resulting areas of shade on the terrain.
 
@@ -46,6 +46,27 @@ The five Blue hangar models can show landing gear movement. The MQ-9A also turns
 Run `node Tests/airframes.mjs ../Watchfloor` from the project root for a temporary reconstruction of the procedural aircraft. It checks geometry, markings, hinged parts, propeller phase and lamp mounting. `node Tests/hulls.mjs ../Watchfloor` verifies the original hull vertices, night windows, crewed and uncrewed vessel poses and their watch times. Local numbered watches in `Saved/QA/VariantQA` avoid repeat generation.
 
 The sea traffic uses the original indexed fishing boat sizes and paint schemes. The native hull format carries each room code through to the cabin lighting. Docked hulls have a separate support surface. The yard converter exports marked coaches, passengers and grouped vehicles for instancing. The station and offshore platform use independent mast rotation rates from the original clock.
+
+### Blue aircraft stands
+
+Use the supplied *Watchfloor Operations* 3.2.0 desktop project with its local Three.js 0.182.0 installation. The stand converter reads that project's working files directly. It bakes five service states for each of the five aircraft types, with the original vertex positions, colours, radar and thermal returns. The WFR material approximates the dry finishes. The native companion attaches one stand at a time using the existing flight state. The truck on the far Basa holding pad turns a quarter turn to stay within its actual pavement.
+
+From the native project directory, use the generated standard seed 42 exercise and the matching rules bundle.
+
+```sh
+node Tools/Art/stands.mjs ../Watchfloor
+python3 Tools/Art/check.py
+node Tests/stand-support.mjs Saved/QA/Standard42.json ../Watchfloor
+```
+
+An optional second argument to the converter redirects the 25 files to a comparison directory. The original generators in `frontend/src` have these SHA-256 digests.
+
+```text
+c88f6679999437242613b3dc2753849ff8a28702fc798add7b3d0490d098d832  airfield-support.js
+0aa5b7efcfeb1e1adbd3b0211038bc37f30e090751497bcb17e87dccb90bd711  airfield-crew.js
+0d93b9526374eb506e552dd7da855085815cd10a7889f126bb9c25b2d4e59f53  blue-aircraft.js
+ef86ef21686fa09896882bc87a6269aa331df7dd6d4c77b2f475f67110bf1e11  lacquer.js
+```
 
 ## Material sources
 

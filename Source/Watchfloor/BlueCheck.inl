@@ -33,14 +33,20 @@ void ACoralHUD::RunBlueCheck()
         {13510,"MQ4C-1","RQ180-1","hold",40.}
     };
     if(!Require(Pending<0 && Game.shots.empty() && Game.reports.empty(),TEXT("unplanned shutter"))) return;
-    if(PreviewStep>2*int32(UE_ARRAY_COUNT(Views)))
+    const bool HeatCheck=FParse::Param(FCommandLine::Get(),TEXT("WatchBlueThermalQA"));
+    if(PreviewStep>(HeatCheck?10:2*int32(UE_ARRAY_COUNT(Views))))
     {
         SaveGame();
-        UE_LOG(LogTemp,Display,TEXT("Blue check completed with 24 frames and zero exposures"));
+        if(HeatCheck) { UE_LOG(LogTemp,Display,TEXT("Blue thermal check completed with 10 frames and zero exposures")); }
+        else { UE_LOG(LogTemp,Display,TEXT("Blue check completed with 24 frames and zero exposures")); }
         UKismetSystemLibrary::QuitGame(this,PlayerOwner,EQuitPreference::Quit,false);
         return;
     }
-    const auto& View=Views[(PreviewStep-1)/2];
+    // Four thermal pairs. Return to EO at the same instant as the
+    // last roll view to check that both thermal components disappear.
+    const bool OpticalReturn=HeatCheck && PreviewStep>8;
+    const auto& View=Views[OpticalReturn?3:(PreviewStep-1)/2];
+    const auto Desired=OpticalReturn?wf::Mode::EO:wf::Mode::IR;
     const bool Control=PreviewStep%2==0;
     if(PreviewFrame==1)
     {
@@ -65,6 +71,8 @@ void ACoralHUD::RunBlueCheck()
             Asset=Game.collector(View.Observer);
             if(!Require(Pir>=0 && Asset>=0,TEXT("select observer"))) return;
             OpenSensor(Asset);
+            if(HeatCheck && Game.camera(Asset).mode!=Desired &&
+               !Require(Game.cycleMode(Asset),TEXT("alternate navigation channel"))) return;
             Clean=true;
         }
     }
@@ -73,7 +81,25 @@ void ACoralHUD::RunBlueCheck()
     if(!Require(C.live && C.field>=0 && !C.canCapture && Game.now==View.At && Rate==0 &&
         Clean && Page==Screen::Feed && Game.assets[Asset].uid==View.Observer &&
         !Game.state["intercept"].object(),TEXT("unchanged navigation view"))) return;
-    if(PreviewFrame!=5 && PreviewFrame!=22) return;
+    if(HeatCheck && !Require(C.mode==Desired,TEXT("navigation channel did not switch"))) return;
+    // The first EO read switches channel and centres on the aircraft at
+    // frame five. Start both EO histories after this move. Two equal
+    // 48-frame intervals then align the AA jitter and lighting sequences.
+    if(OpticalReturn && PreviewFrame==7 && PlayerOwner->PlayerCameraManager)
+        PlayerOwner->PlayerCameraManager->SetGameCameraCutThisFrame();
+    if(HeatCheck && PreviewFrame!=5)
+    {
+        // Match the two subpixel samples in each pair. IR reads the
+        // jittered material buffers directly. Allow extra history to
+        // settle when returning to the EO camera after IR.
+        if(PreviewFrame<(OpticalReturn?48:32)) return;
+        const int32 Phase=WatchSamplePhase(Canvas->SceneView);
+        if(!Require(Phase>=0 && PreviewFrame<=176,TEXT("sensor sample phase did not repeat"))) return;
+        if(!Control) BlueThermalPhase=Phase;
+        if(Phase!=BlueThermalPhase) return;
+        UE_LOG(LogTemp,Display,TEXT("Blue heat test %d frame %d AA sample %d"),PreviewStep,PreviewFrame,Phase);
+    }
+    else if(PreviewFrame!=5 && PreviewFrame!=22) return;
     wf::J Target,Model;
     TSet<FString> Names;
     for(const auto& Row:C.data["blue"].items())
@@ -91,11 +117,13 @@ void ACoralHUD::RunBlueCheck()
             FMath::Abs(Entry["weather"].n()-C.data["fieldWeather"].n(.16))<.0021,
             TEXT("aircraft stage material, weather and clock"))) return;
         if(!Require(Names.Remove(Entry["id"].str())==1 && Entry["id"].s()!=View.Observer &&
-            Entry["hidden"].b()==(Control && Entry["id"].s()==View.ID),TEXT("unexpected mesh or visibility"))) return;
+            Entry["hidden"].b()==(!HeatCheck && Control && Entry["id"].s()==View.ID),TEXT("unexpected mesh or visibility"))) return;
         if(Entry["id"].s()==View.ID) Model=Entry;
     }
     if(!Require(Names.Num()==0 && Target["phase"].s()==View.Phase && Model.object(),
         TEXT("missing companion or phase"))) return;
+    if(HeatCheck && !Require(Model["core"].b()==(!OpticalReturn && !Control) &&
+        Model["plume"].b()==(!OpticalReturn && !Control),TEXT("unexpected engine heat"))) return;
     const FVector P(Model["x"].n(),Model["y"].n(),Model["z"].n());
     if(PreviewFrame==5)
     {

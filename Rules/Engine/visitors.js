@@ -1,7 +1,7 @@
 // Presentation only. The original trafficAt call owns every runway time,
 // type, diversion, alert launch and airborne pose, including on rewind.
 import {trafficAt} from './src/blue-traffic.js';
-import {fieldOf} from './src/blue-bases.js';
+import {fieldOf,AIM_POINT} from './src/blue-bases.js';
 import {pathOf} from './src/blue-flight.js';
 
 // Each half runs from a threshold link to a common stop. Follow the
@@ -69,7 +69,7 @@ function route(field,low,arriving,alert) {
   if(!alert) original.push([(field.throats[0]+field.throats.at(-1))/2-runway.a,lane]);
   const points=(alert?alertLanes:lanes)[field.id][low?0:1];
   const native=taxiPath([end,...points]);
-  const result={native,length:taxiPath(original).length};
+  const result={native,entry:end[0]+runway.a,length:taxiPath(original).length};
   routes.set(key,result);
   return result;
 }
@@ -83,8 +83,30 @@ function ground(field,a,t) {
   const d=a.phase==='parked'?length:
     a.speed<11 && (arriving || seconds>12)?length-6*a.speed**2/11:
     arriving?11*seconds:seconds<12?11*seconds**2/24:11*(seconds-6);
-  const pose=native.pose(native.length*Math.min(1,Math.max(0,d/length)),12);
-  return {x:pose.x,y:pose.z,yaw:pose.way*180/Math.PI+(arriving?0:180)};
+  const distance=native.length*Math.min(1,Math.max(0,d/length));
+  const pose=native.pose(distance,12);
+  return {x:pose.x,y:pose.z,yaw:pose.way*180/Math.PI+(arriving?0:180),
+    wheelTravel:(arriving?-1:1)*(native.length-distance)};
+}
+
+// Signed visual wheel travel in metres from the stand. Reconstruct it from
+// the existing route, never by accumulating frame deltas. This remains
+// repeatable on a paused, fast-forwarded or rewound watch.
+function runwayPose(field,a,t) {
+  const runway=field.runways[0],first=a.runway===runway.low,dir=first?1:-1;
+  const inbound=a.movement.down!=null;
+  const {native,entry}=route(field,first!==inbound,inbound,a.id.startsWith('RESPONSE-'));
+  const touch=(first?runway.a:runway.b)+dir*AIM_POINT;
+  let travel=dir*((a.phase==='final'?touch:a.u)-entry);
+  if(a.phase==='climb') {
+    // Undo blue-traffic.js's airborne acceleration, then let the wheels
+    // coast to rest over three seconds as retraction begins.
+    const elapsed=t-a.movement.lift,brake=Math.min(3,elapsed);
+    const liftSpeed=a.speed/(1+.85*Math.min(1,elapsed/50));
+    travel=liftSpeed*((a.movement.lift-a.movement.roll)/2+brake*(1-brake/6));
+  }
+  return {x:a.u-runway.a,y:a.v-runway.v,yaw:a.heading-field.bearing,
+    wheelTravel:travel+(inbound?-native.length:native.length)};
 }
 
 export function lightOffset(id) {
@@ -96,11 +118,10 @@ export function lightOffset(id) {
 export function visitors(world,sim,t,base) {
   const field=fieldOf(base);
   if(!field || !lanes[field.id]) return [];
-  const runway=field.runways[0];
   return trafficAt(world,sim,t,field.id).map(a=>{
     const {id,type,pitch,bank,gear,phase,agl,speed}=a;
     const pose=['taxi','taxi-in','parked'].includes(phase) ? ground(field,a,t) :
-      {x:a.u-runway.a,y:a.v-runway.v,yaw:a.heading-field.bearing};
+      runwayPose(field,a,t);
     return {id,type,phase,...pose,pitch,bank,gear,agl,speed,offset:lightOffset(id)};
   });
 }

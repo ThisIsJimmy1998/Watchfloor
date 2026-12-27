@@ -128,11 +128,11 @@ pane = ('394e56',.16,.54)
 lamp = ('fff2cc',.14,.07)
 
 
-def hangar():
+def hangar(reef=False):
     # 58 m maintenance bay, raised centre opening and paired bottom-rolling doors.
     wall = ('b7bcb9',.64,.24)
     trim = ('455963',.5,.43)
-    roof = ('868d8d',.61,.33)
+    roof = ('8e9290',.68,.25) if reef else ('868d8d',.61,.33)
     inside = ('62635e',.72,.21)
     oxidation = ('866f5c',.83,.09)
     apron = ('7d8581',.74,.16)
@@ -140,11 +140,11 @@ def hangar():
 
     # A folded seam needs two outer facets. Omit the hidden base and
     # end caps, saving four thousand triangles across the ribbed sheets.
-    def fold(a,b,out,half):
+    def fold(a,b,out,half,light=zinc,shade=frame):
         a,b=V(a),V(b)
         side=out.cross(b-a).normalized()*half
-        panel([a-side,b-side,b+out,a+out],zinc)
-        panel([a+out,b+out,b+side,a+side],frame)
+        panel([a-side,b-side,b+out,a+out],light)
+        panel([a+out,b+out,b+side,a+side],shade)
 
     box((0,0,.08),(58,36,.16),concrete)
     box((0,-17.81,5.57),(57.8,.22,11),inside)
@@ -205,12 +205,25 @@ def hangar():
             step=14 if (s<0 and 5<=j<=7) or (s>0 and j==13) else -9 if j in (0,17) else 0
             sheet=tint(roof,rng.randrange(-12,10)+step)
             box(p,(29.75,2.046,.16),sheet,basis)
-            for k in range(4):
-                line=p+Y*(k*.51-.87)+normal*.079
-                fold(line-span*14.87,line+span*14.87,normal*.078,.039)
+            if reef:
+                # The original tall folds alias to dark dots at reef camera
+                # distances. Broader shallow caps of matching zinc retain the
+                # standing seams and stop before the ridge and rooflights.
+                for dy in (-.51,.51):
+                    line=p+Y*dy+normal*.078
+                    lightwell=abs(y+dy-6.*round((y+dy+15.)/6.)+15.)<1.93
+                    runs=((1.69,6.04),(8.76,29.05)) if lightwell else ((1.69,29.05),)
+                    for lo,hi in runs:
+                        u,v=sorted(((s*lo-line.x)/span.x,(s*hi-line.x)/span.x))
+                        fold(line+span*u,line+span*v,normal*.019,.096,
+                             tint(sheet,6),tint(sheet,-6))
+            else:
+                for k in range(4):
+                    line=p+Y*(k*.51-.87)+normal*.079
+                    fold(line-span*14.87,line+span*14.87,normal*.078,.039)
             # Tapered stains follow the fall of the roof into the eaves.
             run=span*s
-            edge=p+run*14.37+normal*.103
+            edge=p+run*14.37+normal*(.091 if reef else .103)
             for k in range(2):
                 c=edge+Y*(k-.5)
                 length=aging.uniform(.6,4.6)
@@ -253,7 +266,20 @@ def hangar():
         box((0,y,14.59),(1.66,3.21,.67),soot)
         for h in range(3):
             box((0,y,14.34+.21*h),(1.94,3.35,.071),frame)
-        box((0,y,14.97),(2.2,3.61,.17),zinc)
+        if reef:
+            # Dark, recessed ridge grilles interrupt the pale sheet roof.
+            # Separate the hood lips from the flashing below each vent.
+            for s in SIDES:
+                span=V((1,0,-s*pitch)).normalized()
+                box((1.08*s,y,14.26),(.91,3.89,.14),frame,(span,Y,span.cross(Y)))
+            box((0,y,14.96),(2.2,3.61,.116),trim)
+            for s in SIDES:
+                box((.96*s,y,15.03),(.28,3.61,.05),zinc)
+                box((0,y+1.66*s,15.03),(1.64,.29,.05),zinc)
+            for k in (-1,0,1):
+                box((0,y+.89*k,15.025),(1.64,.16,.042),frame)
+        else:
+            box((0,y,14.97),(2.2,3.61,.17),zinc)
     finish('02 • Standing seams, ridge vents and Warren trusses')
     box((0,17.844,10.59),(58,.37,1.19),trim)
     for s in SIDES:
@@ -646,10 +672,16 @@ def grove():
     finish('Coastal foothills • Broken canopy')
 
 
+def reef_hangar():
+    # Carry the original layout and weathering into the coastal variant.
+    rng.seed('hangar')
+    hangar(reef=True)
+
+
 def build():
     from bake import export
     OUT.mkdir(parents=True,exist_ok=True)
-    models = [palm,grove,transport,hangar,floodlight,windsock,edge_light]
+    models = [palm,grove,transport,hangar,reef_hangar,floodlight,windsock,edge_light]
     args = [a for a in sys.argv[1:] if not a.startswith('--')]
     unknown = set(args) - {fn.__name__ for fn in models}
     if unknown:

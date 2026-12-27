@@ -3,7 +3,8 @@
 import {pirsAt, targetsAt, requirementState, aircraftAt, satelliteStatus, targetsFor, taskingBlock,
   fuelLimit, crewAt, span, taskingOptions, fixesOn} from './src/game.js';
 import {isAircraft,isSatellite,modesOf,passesFor,TIER_TEXT,MODE_TEXT} from './src/sensors.js';
-import {workflow,availableLook,deadlineUpdate,reportLabel,reportLate,needsReport,collectorTask,passRows,planSummary} from './workflow.js';
+import {workflow,availableLook,deadlineUpdate,reportLabel,reportLate,needsReport,collectorTask,passRows,planSummary,hm} from './workflow.js';
+import {fit} from './pass-plan.js';
 import {feedAccess} from './src/feed-access.js';
 import {dtg,pct} from './src/geo.js';
 import {reportText, STOPPED_KN} from './src/tracks.js';
@@ -195,18 +196,28 @@ function aheadText(w, t, duration) {
         if(o.blocked||same)return base;
         const summary=planSummary(q,o,false);
         const seek=o.search;
+        // The expanded forecast uses the same recognition limits as the
+        // primary look and every alternative in the original tasking UI.
+        const sensor=(mode,result)=>MODE_TEXT[mode]+' · '+(result.ok
+          ? result.gsd.toFixed(2)+' m per pixel · '+TIER_TEXT[result.tier]+' resolution · '+fit(q,mode,result.tier,result.dark).text
+          : result.why||'Outside sensor range');
+        const alerts=[], warnings=[];
+        if(o.risk.warned)alerts.push('OPFOR reconnaissance at '+a.home+' alerted local defences.');
+        if(o.risk.alerts)alerts.push('Defences on alert after '+o.risk.alerts+' earlier detection'+(o.risk.alerts===1?'':'s')+'.');
+        if(o.severe)warnings.push('Severe convection forecast on arrival.');
+        if(o.denied)warnings.push('Aircraft will be turned away over '+w.sectors[q.sector].name+' until '+dtg(o.deniedUntil)+'.');
         return {...base,...summary,
-          search:seek?'Estimate within '+Math.round(seek.radiusKm)+' km · sensor reaches '+Math.round(seek.reachKm)+' km. '+(seek.crew?'Crew search with '+seek.crew.words+' · '+Math.round(seek.crew.sweepKm)+' km sweep.':'Crew searches once a sensor can see.'):'',
-          alert:o.risk.warned?'OPFOR reconnaissance at '+a.home+' alerted local defences.':o.risk.alerts?'Defences on alert after '+o.risk.alerts+' earlier detection'+(o.risk.alerts===1?'':'s')+'.':'',arrival:dtg(o.eta),distance:Math.round(o.distanceKm)+' km',
+          search:seek?'Estimate within '+Math.round(seek.radiusKm)+' km · sensor reaches '+Math.round(seek.reachKm)+' km'+(seek.widestKm>seek.reachKm+.5?', '+seek.widestMode+' '+Math.round(seek.widestKm)+' km':'')+'. '+(seek.crew?'Crew search with '+seek.crew.words+' · '+Math.round(seek.crew.sweepKm)+' km sweep.':'Crew searches once a sensor can see.'):'',
+          alert:alerts.join(' '),arrival:dtg(o.eta),distance:Math.round(o.distanceKm)+' km',
           mode:o.look.mode,gsd:o.look.ok?o.look.gsd.toFixed(2)+' m':'—',clear:o.cloud?pct(o.cloud.first)+' clear on arrival':'All weather',
           ingress:pct(o.risk.ingress)+' on arrival',risk:pct(o.risk.p)+' over 6 h',why:o.risk.why,
           runway:o.queue?'Runway '+o.queue.runway+(o.queue.queueFor?' · behind '+o.queue.queueFor:'')+' · release '+dtg(o.queue.launchAt)+' (+'+Math.ceil((o.queue.launchAt-t)/60)+' min)':'',
-          warning:o.denied?'Airspace closed until '+dtg(o.deniedUntil):o.severe?'Severe convection forecast on arrival.':'',
+          warning:warnings.join(' '),
           height:o.height?.climbing?'Arrives while climbing at '+o.height.km.toFixed(1)+' km. Reaches '+o.height.cruiseKm.toFixed(1)+' km by '+dtg(o.height.cruiseAt)+'. Resolution uses arrival altitude.':'',
           cloud:o.cloud?'Clear line of sight at '+Math.round(o.look.elevation)+'° elevation · '+pct(o.cloud.first)+' on arrival'+((!o.fuel||o.fuel.seconds>=14400)&&o.eta+14400<=q.deadline?' · '+pct(o.cloud.fourHours)+' for a clear look within 4 h':''):'',
           consequences:o.risk.p?pct(o.risk.killShare)+' chance of loss if hit.':'',
-          other:o.others.map(x=>MODE_TEXT[x.mode]+' · '+(x.look.ok?x.look.gsd.toFixed(2)+' m':x.look.why||'Outside sensor range')).join('   '),
-          fuelLimit:o.fuel?o.fuel.hours+' h endurance · depart orbit by '+dtg(o.fuel.leave)+' for '+a.home:''};
+          limits:[sensor(o.look.mode,o.look),...o.others.map(x=>sensor(x.mode,x.look))],
+          fuelLimit:o.fuel?o.fuel.hours+' h endurance · up to '+hm(o.fuel.seconds)+' on station · depart orbit by '+dtg(o.fuel.leave)+' for '+a.home+'.':''};
       });
       return [{...a,pir:q.id,request:q.title,question:q.question,priority:q.priority,due:dtg(q.deadline),options}];
     }));

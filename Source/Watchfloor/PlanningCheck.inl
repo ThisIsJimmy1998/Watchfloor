@@ -1,3 +1,6 @@
+#include "Widgets/Input/SMultiLineEditableTextBox.h"
+#include "Widgets/Input/SEditableTextBox.h"
+
 // An opt-in controller and shutter check in two private seed-42 watches.
 // Drive the normal HUD. Only watch setup, clock positioning and assertions
 // call the simulation directly. No screen capture enters a player directory.
@@ -21,6 +24,56 @@ void ACoralHUD::RunPlanningCheck()
     if(FScreenshotRequest::IsScreenshotRequested()) return;
     if(++PreviewFrame==1) ++PreviewStep;
     const int N=PreviewStep;
+    if(MissionQA)
+    {
+#include "MissionCheck.inl"
+        return;
+    }
+    if(FParse::Param(FCommandLine::Get(),TEXT("WatchStartQA")))
+    {
+#include "StartCheck.inl"
+        return;
+    }
+    if(FParse::Param(FCommandLine::Get(),TEXT("WatchRedOrdersQA")))
+    {
+#include "RedOrdersCheck.inl"
+        return;
+    }
+    if(FParse::Param(FCommandLine::Get(),TEXT("WatchReviewKeysQA")))
+    {
+#include "ReviewKeysCheck.inl"
+        return;
+    }
+    if(FParse::Param(FCommandLine::Get(),TEXT("WatchOrderBoundaryQA")))
+    {
+#include "OrderBoundaryCheck.inl"
+        return;
+    }
+    if(FParse::Param(FCommandLine::Get(),TEXT("WatchOperationsLinksQA")))
+    {
+#include "OperationsLinksCheck.inl"
+        return;
+    }
+    if(FParse::Param(FCommandLine::Get(),TEXT("WatchOrderStatusQA")))
+    {
+#include "OrderStatusCheck.inl"
+        return;
+    }
+    if(FParse::Param(FCommandLine::Get(),TEXT("WatchLibraryAlertQA")))
+    {
+#include "LibraryAlertCheck.inl"
+        return;
+    }
+    if(FParse::Param(FCommandLine::Get(),TEXT("WatchAlertQA")))
+    {
+#include "AlertCheck.inl"
+        return;
+    }
+    if(FParse::Param(FCommandLine::Get(),TEXT("WatchLibraryQA")))
+    {
+#include "LibraryCheck.inl"
+        return;
+    }
     if(PreviewFrame==3 && (N==8 || N==42 || N==47) &&
         !Require(Rate==1 && !Rewinding,TEXT("forward playback"))) return;
     Rate=0;

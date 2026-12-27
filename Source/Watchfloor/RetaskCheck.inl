@@ -13,6 +13,14 @@ if(TransitionQA && FParse::Param(FCommandLine::Get(),TEXT("WatchRetaskQA")))
             if(!Require(Started && Game.seed==42,TEXT("private retask watch"))) return;
             Asset=Game.collector("MQ9-3"); Pir=Game.target("PIR-2");
             if(!Require(Asset>=0 && Pir>=0 && Game.task(Asset,Pir),TEXT("first task"))) return;
+            // Leave the live view just before QRA-LS comes into range.
+            // A 20 ms frame at 100x crosses the boundary on the plan page.
+            Advance(15189.); OpenSensor(Asset);
+            if(!Require(Game.observing && Game.camera(Asset).live && !Game.state["intercept"].object(),
+                TEXT("before patrol"))) return;
+            Page=Screen::Plan; Advance(15191.);
+            if(!Require(!Game.observing && !Game.state["intercept"].object(),
+                TEXT("no unseen challenge on exit"))) return;
             Advance(15210.); OpenSensor(Asset); break;
         case 2: Advance(15255.); break;
         case 3: MX=W*.5f+136; MY=H*.5f+70; Click=true; break;
@@ -26,6 +34,24 @@ if(TransitionQA && FParse::Param(FCommandLine::Get(),TEXT("WatchRetaskQA")))
             UE_LOG(LogTemp,Display,TEXT("Retask verified, one recall and no loss on reload"));
             UKismetSystemLibrary::QuitGame(this,PlayerOwner,EQuitPreference::Quit,false); return;
         }
+    }
+    // Preview bypasses ordinary input dispatch. Use the same controller
+    // edge and production handler on a paused and a running warning.
+    if(Step<=2 && PreviewFrame==10)
+        PlayerOwner->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::N,IE_Pressed,1.f));
+    if(Step<=2 && PreviewFrame==11)
+    {
+        const int Speed=Step==1?0:1;
+        Rate=Speed;
+        const double At=Game.now;
+        const FString Before=Game.save();
+        const bool Received=PlayerOwner->WasInputKeyJustPressed(EKeys::N);
+        const bool Skipped=HandleNextEventKey();
+        PlayerOwner->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::N,IE_Released,0.f));
+        if(!Require(Received && !Skipped && Rate==Speed && ResumeRate==1 && !Rewinding &&
+            Game.now==At && Game.highWater==At && !Before.IsEmpty() && Game.save()==Before,
+            TEXT("N cannot bypass a live response"))) return;
+        Rate=0; NotifyUntil=0;
     }
     if(PreviewFrame==18)
     {

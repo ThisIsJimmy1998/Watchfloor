@@ -52,6 +52,7 @@ uniforms = {name:node('ScalarParameter', -1550-i//10*300, 410+(i%10)*175,
                 'Jam':0, 'Dazzle':0, 'SunAngle':45, 'Elevation':90, 'Azimuth':0,
                 'Orbital':0, 'AimEast':0, 'AimSouth':0, 'FrameRange':2000, 'SiteIndex':-1,
                 'DeckX':0, 'DeckZ':0, 'Threshold':2, 'GradientX':0, 'GradientZ':0,
+                'ThermalPuffs':0,
             }.items())}
 screen = node('ScreenPosition', -1540, -230)
 size = node('ViewSize', -1540, 0)
@@ -74,7 +75,8 @@ return clamp(UV.xy + float2({dx}.,{dy}.)*radius/SizePx.xy, halfPixel, 1.-halfPix
 for label, token, y in [('Albedo', 'PPIBASECOLOR', 1170),
                         ('Matte', 'PPIROUGHNESS', 1480),
                         ('Sheet', 'PPIMETALLIC', 1780),
-                        ('EyeRange', 'PPISCENEDEPTH', 2040)]:
+                        ('EyeRange', 'PPISCENEDEPTH', 2040),
+                        ('PuffLayer', 'PPIPOSTPROCESSINPUT1', 2300)]:
     source = next(getattr(u.SceneTextureId, k) for k in dir(u.SceneTextureId)
                   if k.replace('_','') == token)
     taps[label] = node('SceneTexture', -800, y, scene_texture_id=source)
@@ -98,6 +100,10 @@ float edges = abs(gx) + abs(gy);
 float2 sensor = (UV.xy-.5)*SizePx.xy/SizePx.x;
 float stepTime = floor(WatchSeconds*12.);
 float temporal = frac(52.982*frac(dot(cell,float2(.06711056,.00583715))+.123*stepTime))-.5;
+// PostProcessInput1 holds separate translucency. Its alpha is the
+// remaining background fraction, including depth rejection and overlap.
+// Use the original .45 IR return from CounterSmoke before weather and gain.
+float puffCover = ThermalPuffs * saturate(1.-PuffLayer.a);
 if (FieldMeters<=0.) {
     // Stabilized forward camera. The field has its own physical sky and fog.
     if (Mode>.5 && Mode<1.5) {
@@ -111,6 +117,7 @@ if (FieldMeters<=0.) {
         float heat = .137+.24*sqrt(pigment)+.095*road-.07*green+.16*Sheet.r;
         float ground = lerp(.055,heat,terrain);
         float gain = ground+.20*sqrt(saturate(y))+.11*edges;
+        gain = lerp(gain,.45,puffCover);
         float row = frac(52.98*frac(.00583715*cell.y+.001*stepTime))-.5;
         gain = .045+.91*smoothstep(.075,.90,gain);
         return saturate((gain+.023*grain+.011*temporal+.004*row).xxx);
@@ -253,6 +260,7 @@ if (Mode>.5) {
     // thermal inertia overnight, and show high, cold cloud tops as dark.
     float warm = .2+.45*y+.31*sqrt(saturate(pigment))+.13*Sheet.r-.135*green;
     warm = lerp(warm,.27+.09*sun+.05*y,water);
+    warm = lerp(warm,.45,puffCover);
     float image = lerp(warm,.37,.31*mist)+.08*edges;
     image = lerp(image,.24-.12*relief,cover);
     image = .045+.905*smoothstep(.06,.96,image);

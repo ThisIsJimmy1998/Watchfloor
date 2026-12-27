@@ -72,7 +72,7 @@ void ACoralHUD::OpenBoard(EBoardDialog Kind,int Requirement,int Aircraft)
         PanelClosed=Board.ReportsClosed;
     }
     Board.Dialog=Kind; Board.Subject=Requirement; Board.Collector=Aircraft;
-    Board.DialogScroll=Board.DialogLimit=0; Board.Section=0; Board.Revision=-1;
+    Board.DialogScroll=Board.DialogLimit=0; Board.Forecasts.Reset(); Board.OrderButtons.Reset(); Board.Revision=-1;
     PlannedPass.Reset(); Dragging=false;
     if(Kind==EBoardDialog::Plan) { Page=Screen::Plan; PanelClosed=false; }
     else if(Kind!=EBoardDialog::Closed) PanelClosed=true;
@@ -115,7 +115,7 @@ void ACoralHUD::DrawSteps()
             if(I<2) {
                 Page=I?Screen::Plan:Screen::Desk; PanelClosed=Active;
                 Board.Scroll=0; Board.Revision=-1;
-            } else if(I==2) Page=Screen::Image;
+            } else if(I==2) OpenImageLibrary();
             else OpenBoard(EBoardDialog::Reports);
         }
         X-=5;
@@ -303,7 +303,7 @@ void ACoralHUD::DrawBoardPanel(float X,float Y,float Width,bool Collect)
         if(Chosen) Fill(Start+15,Top-3,Gap-30,2,BoardInk::Aqua);
         if(Active && Tap(Start,Y,Gap,46)) {
             if(I<2) Page=I?Screen::Plan:Screen::Desk;
-            else if(I==2) Page=Screen::Image;
+            else if(I==2) OpenImageLibrary();
             else OpenLogTab(I==3?6:0);
             return;
         }
@@ -710,7 +710,25 @@ void ACoralHUD::Tasking(float L,float Top,float Width)
         At+=Flow.Wrap(View["plane"]["note"].str(),L,At,Width,13,19,BoardInk::Muted)+17;
         if(!View["routes"].count()) Flow.Text(TEXT("No requirement is open."),L,At,13,BoardInk::Muted);
     }
-    int Section=0;
+    // New requirements can arrive between draws. Retain expanded forecasts
+    // by PIR, aircraft and profile, never by their visual position.
+    TSet<FString> ExpandedRows;
+    // The clock can cross a PIR issue or deadline between input polling
+    // and this draw. An action must also have been under the pointer on
+    // the previous draw, with the same PIR, aircraft, profile and command.
+    const auto PriorOrders=MoveTemp(Board.OrderButtons);
+    auto OrderButton=[&](const FString& Route,const FString& Command,float X,float Y,float WidthPx,float HeightPx,int Style,float Size) {
+        if(!Flow.Visible(Y,HeightPx)) return false;
+        const bool Pressed=Flow.Button(Command,X,Y,WidthPx,HeightPx,Style,Size);
+        if(Style==3) return false;
+        const FString Key=Route+TEXT("/")+Command;
+        Board.OrderButtons.Add(Key,FVector4f(X,Y,WidthPx,HeightPx));
+        if(!Pressed) return false;
+        const auto* Rect=PriorOrders.Find(Key);
+        if(Rect && Inside(Rect->X,Rect->Y,Rect->Z,Rect->W)) return true;
+        Say(TEXT("Tasking changed. Check the current order before confirming."));
+        return false;
+    };
     for(auto Row:View["routes"].items()) {
         const int Index=Game.collector(Row["id"].s()),Goal=Game.target(Row["pir"].s());
         if(Index<0 || Goal<0) continue;
@@ -727,8 +745,9 @@ void ACoralHUD::Tasking(float L,float Top,float Width)
         Flow.Text(Row["type"].str(),L+29+TextWidth(Row["name"].str(),14,1),At+12,12,BoardInk::Muted,0,0,Width*.35f);
         Flow.Text(Row["route"].str(),R-15,At+13,11,BoardInk::Aqua,2,2,Width*.5f);
         At+=39;
+        const FString Route=Row["pir"].str()+TEXT("/")+Row["id"].str();
         for(const auto& Option:Row["options"].items()) {
-            ++Section;
+            const FString Forecast=Route+TEXT("/")+Option["profile"].str();
             const bool Same=Option["same"].b(),Blocked=!Option["blocked"].str().IsEmpty(),Fuel=Option["fuel"].b() && !Same;
             const bool Allowed=!Blocked&&!Same,Hold=Allowed&&Option["canHold"].b();
             const auto Tone=Same?BoardInk::Mint:BoardInk::Tone(Option);
@@ -761,13 +780,15 @@ void ACoralHUD::Tasking(float L,float Top,float Width)
                     if(!Extra.IsEmpty()) At+=Flow.Wrap(Extra,Left,At,TextSpace,12,17,
                         FCStringAnsi::Strcmp(Key,"runway")==0?BoardInk::Muted:BoardInk::Amber)+5;
                 }
-                const bool Expanded=Board.Section==Section,Hot=Flow.Hit(Left,At,235,25);
+                const bool Expanded=Board.Forecasts.Contains(Forecast),Hot=Flow.Hit(Left,At,235,25);
                 Flow.Text(Expanded?TEXT("−  Sensor limits, fuel and risk"):TEXT("+  Sensor limits, fuel and risk"),
                     Left,At+5,12,Hot?Paper:BoardInk::Aqua,5);
-                if(Flow.Press(Left,At,235,25)) Board.Section=Expanded?0:Section;
+                if(Flow.Press(Left,At,235,25)!=Expanded) ExpandedRows.Add(Forecast);
                 At+=26;
                 if(Expanded) {
-                    for(auto Key:{"other","height","cloud","fuelLimit","consequences","why"}) {
+                    for(const auto& Sensor:Option["limits"].items())
+                        At+=Flow.Wrap(Sensor.str(),Left,At,TextSpace,12,17,BoardInk::Text)+4;
+                    for(auto Key:{"height","cloud","fuelLimit","consequences","why"}) {
                         const auto Extra=Option[Key].str();
                         if(!Extra.IsEmpty()) At+=Flow.Wrap(Extra,Left,At,TextSpace,12,17,BoardInk::Muted)+4;
                     }
@@ -779,11 +800,11 @@ void ACoralHUD::Tasking(float L,float Top,float Width)
             const float ActionY=Start+(At-Start-(Hold?77:37))*.5f;
             const auto Verb=Same?TEXT("Tasked"):Fuel?TEXT("Return for fuel"):Blocked?TEXT("Unavailable"):
                 Row["retask"].b()?TEXT("Retask"):TEXT("Launch");
-            const bool Clicked=Flow.Button(Verb,ActionX,ActionY,Same?66:138,37,Allowed?1:Fuel?2:3,13);
+            const bool Clicked=OrderButton(Forecast,Verb,ActionX,ActionY,Same?66:138,37,Allowed?1:Fuel?2:3,13);
             if(Same && Flow.Button(TEXT("Sensor"),ActionX+71,ActionY,67,37,2)) {
                 Pir=Goal; OpenBoard(EBoardDialog::Closed); OpenSensor(Index); return;
             }
-            const bool Stay=Hold && Flow.Button(TEXT("Hold at datum, no search"),ActionX,ActionY+43,138,34,0,10);
+            const bool Stay=Hold && OrderButton(Forecast,TEXT("Hold at datum, no search"),ActionX,ActionY+43,138,34,0,10);
             if(Clicked || Stay) {
                 Asset=Index; Pir=Goal; Orbital=false; Standoff=Option["profile"].s()=="standoff";
                 if(Fuel) { Game.recall(Index,true); Notify(); Board.Revision=-1; return; }
@@ -800,15 +821,20 @@ void ACoralHUD::Tasking(float L,float Top,float Width)
         }
         Flow.Box(L,At,Width,1,BoardInk::Hair);
         if(!Row["recall"].str().IsEmpty()) {
-            if(Flow.Button(Row["recall"].str(),R-161,At+9,146,30,2)) {
+            if(OrderButton(Route,Row["recall"].str(),R-161,At+9,146,30,2,12)) {
                 Game.recall(Index); Notify(); Board.Revision=-1; return;
             }
             At+=48;
         }
         At+=Plan?11:27;
     }
+    Board.Forecasts=MoveTemp(ExpandedRows);
     if(Plan) {
         At+=16; PassTop=At;
+        // A satellite selected in Operations is a one-shot navigation
+        // request. Never change the clock or reorder the eight windows.
+        int Requested=Board.Collector;
+        if(Requested>=0) { Board.Collector=-1; JumpSats=true; }
         Flow.Caption(TEXT("SATELLITES · AUTOMATIC ORBITS"),L,At);
         At+=22;
         At+=Flow.Wrap(TEXT("Open the sensor during a pass. Delivery assumes you capture at the first opportunity. GSD is metres per pixel. CFLOS is the chance of a clear view through cloud."),
@@ -823,6 +849,9 @@ void ACoralHUD::Tasking(float L,float Top,float Width)
             const auto ID=Row["id"].str();
             const int Index=Game.collector(Row["asset"].s());
             if(Index<0) continue;
+            if(Index==Requested) {
+                PlannedPass=ID; PassTop=At; Requested=-1;
+            }
             const bool Down=Row["down"].b(),Late=Row["late"].b(),Selected=ID==PlannedPass;
             const auto Hue=Down||Late?BoardInk::Rust:BoardInk::Text;
             const float RowHeight=59;
@@ -869,6 +898,7 @@ void ACoralHUD::Tasking(float L,float Top,float Width)
             }
             Flow.Box(L,At-1,Width,1,BoardInk::Hair);
         }
+        if(Requested>=0) Say(TEXT("This satellite has no pass in the next eight windows."));
     }
     Flow.Finish(L-31,Width+62,Offset,Board.DialogLimit,At+12);
     if(JumpPlanes||JumpSats) Board.DialogScroll=FMath::Clamp(Offset+(JumpSats?PassTop:FlightTop)-Top,0.f,Board.DialogLimit);

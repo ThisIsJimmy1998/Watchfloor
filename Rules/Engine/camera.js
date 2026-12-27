@@ -9,6 +9,7 @@ import {truthAt, trafficNear, afloat, withParts} from './src/tracks.js';
 import {km,roll,sunElevation} from './src/geo.js';
 import {fieldOf,evidenceShown,deckUniforms} from './src/evidence.js';
 import {layout} from './scenes.js';
+import {screenPositions} from './camera-smoke.js';
 import {flyby} from './flyby.js';
 import {nearbyRed} from './src/red-patrols.js';
 
@@ -71,15 +72,22 @@ function sight(game,source,p,t,req) {
   }
   return {base,view};
 }
-function scene(world,view,p,t,ref,sim,regional=false) {
+function scene(world,view,p,t,ref,sim,regional=false,renderScreens=false) {
   const truth=truthAt(world,p,t), {x:dx,z:dz}=toLocal(ref,truth);
   const {x:panX,z:panZ}=toLocal(ref,view.at);
   const [originX,originZ]=SUBJECT[p.key] || [0,0];
-  const {objects}=regional?{objects:[]}:layout(world,p,t,!!view.ccd);
+  // Free look has no chosen target. Its lens mask stays false, but
+  // each site, including the reference site, retains its own scene mask.
+  const concealed=view.free ? !!view.scenes?.find(s=>s.pir.id===p.id)?.ccd : !!view.ccd;
+  const {objects}=regional?{objects:[]}:layout(world,p,t,concealed);
+  const smoke=renderScreens && !regional && (view.mode==='EO'||view.mode==='IR') ? [] : null;
+  if(smoke && concealed)
+    screenPositions(smoke,p,dx,dz);
   const neighbors=withParts(world,world.pirs).filter(n=>n.id!==p.id && afloat(world,n,t) && km(truthAt(world,n,t),view.at)<=70)
     .map(n=>{
       const {x,z}=toLocal(ref,truthAt(world,n,t));
       const ccd=!!view.scenes?.find(s=>s.pir.id===n.id)?.ccd;
+      if(smoke && ccd) screenPositions(smoke,n,x,z);
       return {pir:n.id,scene:n.key,variant:n.variant,part:n.of?'moving':n.parts?'fixed':null,dx:x,dz:z,
         objects:layout(world,n,t,ccd).objects.map(o=>({...o,x:o.x+x,z:o.z+z}))};
     });
@@ -97,6 +105,7 @@ function scene(world,view,p,t,ref,sim,regional=false) {
   // The regular exposure path retains its own line-of-sight correction.
   const deck=deckUniforms(world,view.free?{...view,at:ref,azimuth:0,elevation:90}:view,t);
   return {pir:p.id,scene:p.key,variant:p.variant,deck,dx,dz,panX,panZ,originX,originZ,neighbors,ref:{lat:ref.lat,lon:ref.lon},
+    ...(smoke?.length ? {smoke} : {}),
     moving:!!p.aim,part:p.of?'moving':p.parts?'fixed':null,extent:p.extent_m,
     objects:objects.map(o => ({...o,x:o.x+dx,z:o.z+dz})),traffic,redShips,redAir};
 }
@@ -133,11 +142,13 @@ export function camera(game,source,p,t,req) {
     commercial:!!look.commercial,latency:look.latency || 0,sun:look.sun,niirs:look.niirs,
     field:s.field,narrowest:s.narrowest,widest:s.widest,free:view.free,pan:s.steer,eye,
     orbitalPreview,...(idle ? {pir:null,scene:'GROUND_TRACK',extent:AIM.idle[s.kind],deck:deckUniforms(game.world,view,t)} :
-      frame ? scene(game.world,display,frame,t,ref,game.sim,orbitalPreview?.regional) : {})};
+      frame ? scene(game.world,display,frame,t,ref,game.sim,orbitalPreview?.regional,req.renderScreens) : {})};
 }
-export function replayShot(game,shot) {
+export function replayShot(game,shot,renderScreens=false) {
   const view=viewOfShot(game.world,game.sim,shot), p=game.sim.pirs.find(p=>p.id===shot.pir);
-  return {...shot,...scene(game.world,view,p,shot.t,refOf(p,shot),game.sim),field:fieldOf(shot.extent,shot.crop),
+  // viewOfShot stores the historical mask per scene. The primary layout
+  // also needs the shutter's own flag, independent of the current clock.
+  return {...shot,...scene(game.world,{...view,ccd:shot.fx?.ccd},p,shot.t,refOf(p,shot),game.sim,false,renderScreens),field:fieldOf(shot.extent,shot.crop),
     lat:view.at.lat,lon:view.at.lon,ccd:shot.fx?.ccd,dazzle:shot.fx?.dazzle,jam:shot.fx?.jam};
 }
 // The original shutter (camera-session.js) used the camera's evidence function before

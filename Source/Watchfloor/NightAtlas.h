@@ -104,4 +104,21 @@ public:
         const float K=(PixelsPerDegree-12.5f)*.04f;
         return Far+(Near-Far)*(K*K*(3.f-2.f*K));
     }
+    // When one chart pixel spans several source texels, integrate the
+    // light across that footprint. The distant and close maps use the
+    // same centre. Fade to the original sample at native resolution.
+    float ChartSample(double U,double V,float Resolution) const
+    {
+        const float Centre=Sample(U,V,Resolution);
+        // The chart starts its glow transfer at .015. Keep all fainter
+        // samples byte-exact and skip unnecessary additional taps there.
+        constexpr float GlowStart=.015f*255.f;
+        if(Centre<=GlowStart || Resolution>=37.5f) return Centre;
+        const double D=.27/(360.*std::max(4.5f,Resolution));
+        const float Neighborhood=.25f*(Sample(U-D,V-2.*D,Resolution)+Sample(U+D,V-2.*D,Resolution)+
+                               Sample(U-D,V+2.*D,Resolution)+Sample(U+D,V+2.*D,Resolution));
+        const float T=std::min(1.f,(37.5f-Resolution)*.08f);
+        const float Weight=.40f*T*T*(3.f-2.f*T)*std::min(1.f,(Centre-GlowStart)*.125f);
+        return Centre+(Neighborhood-Centre)*Weight;
+    }
 };

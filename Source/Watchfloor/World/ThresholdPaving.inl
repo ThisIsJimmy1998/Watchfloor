@@ -47,7 +47,11 @@ if(Scene==0 || Scene==1)
             // gap under the connector shoulder and stop short of each sign.
             const double Join=NearEnd?Left-6.5:Right+6.5;
             const double Stop=NearEnd?-81.:-83.;
-            Land.Rect({Join,.5*(Back+Stop),-.071},13.,Stop-Back,Cement*.89f,Paving);
+            // Tie into the pad edge at -64 mm. An open 7 mm step exposes
+            // the grass beneath the seam in the low holding-camera view.
+            const double JoinZ0=NearEnd?-.071:-.064,JoinZ1=NearEnd?-.064:-.071;
+            Land.Quad({Join-6.5,Back,JoinZ0},{Join+6.5,Back,JoinZ1},
+                      {Join+6.5,Stop,JoinZ1},{Join-6.5,Stop,JoinZ0},Cement*.89f,Paving,.76f);
 
             // One continuous pour. Fade the three 45-degree wheel paths
             // toward the taxi link and leave older stains about each stop.
@@ -69,7 +73,13 @@ if(Scene==0 || Scene==1)
                     Rubber=FMath::Max(Rubber,.27f*Park+.22f*Track*Ramp(-21.,-4.,Depth));
                 }
                 const auto Tone=Cement*(1.19f+.12f*Fold+.14f*Grain-.21f*Edge-Rubber);
-                return Land.Vertex({X,Y,-.064},FVector::UpVector,Tone,Paving,.78f-.13f*Rubber);
+                // Deployed Blue treads touch the runway datum. Grade the
+                // parking strip to meet them, leaving the existing drain,
+                // taxi shoulder and repair slabs at the perimeter level.
+                const double Camber=Ramp(3.1,6.,FMath::Min(X-Left,Right-X))*
+                    Ramp(-159.,-146.,Y)*Ramp(.1,7.,Front-Y);
+                const double PadHeight=.064*(Camber-1.);
+                return Land.Vertex({X,Y,PadHeight},FVector::UpVector,Tone,Paving,.78f-.13f*Rubber);
             });
 
             // A sealed edge, interrupted drain slots and flush covers on

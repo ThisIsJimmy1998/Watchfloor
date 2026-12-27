@@ -17,6 +17,8 @@
 #include "Materials/Material.h"
 #include "ProceduralMeshComponent.h"
 #include "RenderingThread.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 
 namespace WatchLandscape
 {
@@ -74,6 +76,31 @@ namespace WatchLandscape
             return Color(0x967354);
         }
     };
+
+    // Use only the regular 14 m survey grid. Keep bare bars within
+    // 98 m and 4 m elevation of a mapped inland reach. Leave a cell of
+    // clearance around crops and buildings to protect mixed triangles.
+    bool BasaGravel(const FFieldAtlas& Atlas,int32 I,int32 J)
+    {
+        constexpr int32 Reach=7, Width=FFieldAtlas::Width;
+        if(FMath::Abs(I-FFieldAtlas::RadiusX)>FFieldAtlas::NearX-Reach ||
+           FMath::Abs(J-FFieldAtlas::RadiusY)>FFieldAtlas::NearY-Reach) return false;
+        const int32 Centre=J*Width+I;
+        const auto& Site=Atlas.Grid[Centre];
+        if(Site.Cover!=60 || Site.Shore<=0) return false;
+        bool NearWater=false;
+        for(int32 B=-Reach;B<=Reach;++B)
+        for(int32 A=-Reach;A<=Reach;++A)
+        {
+            const int32 Squared=A*A+B*B;
+            if(Squared>Reach*Reach) continue;
+            const auto& Other=Atlas.Grid[Centre+B*Width+A];
+            if(Squared<=2 && (Other.Cover==40 || Other.Cover==50)) return false;
+            if(Other.Cover==80 && Other.Shore>0 && FMath::Abs(Site.Altitude()-Other.Altitude())<=4.)
+                NearWater=true;
+        }
+        return NearWater;
+    }
 
     // The cleared field dries in long swaths beside the runway. Retain a
     // short scale of mottling separate from the drainage and mowing pattern.
@@ -232,6 +259,7 @@ namespace WatchLandscape
 }
 
 #include "AirsideDetail.inl"
+#include "RampShade.inl"
 #include "RunwaySigns.inl"
 #include "CliffDetail.h"
 #include "RidgeDetail.h"
@@ -255,6 +283,7 @@ struct FFlightWorldData
     double SurfaceHeight(double X,double Y) const;
     TWeakObjectPtr<AActor> Stage;
     UDirectionalLightComponent* Sun = nullptr;
+    UDirectionalLightComponent* MoonLamp = nullptr;
     USkyLightComponent* Sky = nullptr;
     USkyAtmosphereComponent* Air = nullptr;
     UExponentialHeightFogComponent* Fog = nullptr;
@@ -263,6 +292,7 @@ struct FFlightWorldData
     bool UsingNavigationClouds=false;
     TStrongObjectPtr<UMaterialInstanceDynamic> GroundMaterial;
     FFieldGeometry Solid, Land, Water, LightHalos;
+    FRampShade RampShade;
     UProceduralMeshComponent* NightRig = nullptr;
     void Beacon(const FVector& Site, double Radius, FLinearColor Tint)
     {
@@ -291,7 +321,7 @@ struct FFlightWorldData
     }
 
     void Environment();
-    void Light(float Seconds, float Weather, double Solar=100., double SolarAz=0.,bool FreeCamera=false);
+    void Light(float Seconds, float Weather, double Solar=100., double SolarAz=0.,bool FreeCamera=false,FNavigationLight Moon={});
     double Shore(double X, double Y) const;
     double Height(double X, double Y) const;
     void Landscape();
@@ -314,6 +344,34 @@ double FFlightWorld::FieldSurface(double X, double Y) const
     // pavement on the centreline, terrain past the threshold and sea over water.
     if (X>=0 && X<=Data->Length && FMath::Abs(Y)<=22.5) return 0.;
     return FMath::Max(Data->Height(X,Y), -Data->Survey.Datum);
+}
+
+static bool RampControl()
+{
+    // A paired QA run keeps the pavement scan, optical exposure and clock
+    // identical while measuring only the foundation shadow under the gear.
+    static const bool Baseline=FParse::Param(FCommandLine::Get(),TEXT("WatchRampBaselineQA")) &&
+        (FParse::Param(FCommandLine::Get(),TEXT("WatchBlueQA")) ||
+         FParse::Param(FCommandLine::Get(),TEXT("WatchTrafficQA")));
+    return Baseline;
+}
+
+void FFlightWorld::ShadeAirframe(const FString& Type,double X,double Y,double Yaw,double AGL)
+{
+    if(!RampControl() && Data && Data->Scene<3) Data->RampShade.Add(Data->Land.Material.Get(),Type,X,Y,Yaw,AGL);
+}
+
+void FFlightWorld::ShadeVehicle(double X,double Y,double Angle,double Length,double Width,double Strength)
+{
+    if(RampControl() || !Data || Data->Scene>=3 || !(Strength>0.)) return;
+    // Negative strength selects the compact body and four tyre contacts.
+    Data->RampShade.Submit(Data->Land.Material.Get(),FLinearColor(X,Y,-Strength,1.f),
+        FLinearColor(FMath::Cos(Angle)/Length,FMath::Sin(Angle)/Length,Length/Width,1.f));
+}
+
+void FFlightWorld::FinishRampShade()
+{
+    if(Data && Data->Scene<3) Data->RampShade.Finish(Data->Land.Material.Get());
 }
 
 void FFlightWorld::RegisterGround(UMaterialInstanceDynamic* Ground)
@@ -418,6 +476,8 @@ void FFlightWorld::Build(UWorld* World, int32 Scene)
     if (Scene < 3)
     {
         Data->LightHalos.Material.Reset(Data->Solid.Material.Get());
+        if(Data->Land.Material.IsValid())
+            Data->Land.Material->SetScalarParameterValue(TEXT("FieldPaving"),1.f);
         Data->Landscape();
         Data->Water.Flush(Root(),false);
         if(auto* Terrain=Data->Land.Flush(Root(),false))
@@ -441,7 +501,7 @@ void FFlightWorld::Build(UWorld* World, int32 Scene)
 }
 
 void FFlightWorld::Update(float TimeOfDaySeconds, float Weather01,double Elevation,double SunBearing,
-                          bool FreeCamera,bool OpticalPaint)
+                          bool FreeCamera,bool OpticalPaint,FNavigationLight Moon)
 {
     if (!Root()) return;
     if(Data->LastOpticalPaint!=OpticalPaint && Data->Solid.Material.IsValid())
@@ -452,7 +512,7 @@ void FFlightWorld::Update(float TimeOfDaySeconds, float Weather01,double Elevati
     if (!Data->Hills.IsEmpty()) Data->Islands();
     Data->Land.Flush(Root(),false);
     Data->Solid.Flush(Root(),true);
-    Data->Light(TimeOfDaySeconds, FMath::Clamp(Weather01,0.f,1.f),Elevation,SunBearing,FreeCamera);
+    Data->Light(TimeOfDaySeconds, FMath::Clamp(Weather01,0.f,1.f),Elevation,SunBearing,FreeCamera,Moon);
 }
 
 void FFlightWorld::NavigationDeck(FVector2D Drift,double Threshold,FVector2D Gradient,double Bearing)
@@ -479,6 +539,16 @@ void FFlightWorld::LoadModel(const FString& Name, FVector Center, float YawDeg, 
 void FFlightWorld::PavingMark(FVector Center,double Length,double Width,FLinearColor Tint,double Yaw,bool Slab)
 {
     if(Root()) Data->Land.Rect(Center,Length,Width,Tint,Slab?Paving:Paint,Yaw);
+}
+
+void FFlightWorld::RoadFace(TConstArrayView<FVector> Points,FVector Normal,FLinearColor Tint,bool Asphalt)
+{
+    if(!Root() || Points.Num()<3) return;
+    auto& Batch=Asphalt?Data->Land:Data->Solid;
+    const int32 Start=Batch.P.Num();
+    for(const auto& Point:Points) Batch.Vertex(Point,Normal,Tint,Asphalt?Tarmac:Paint);
+    for(int32 I=2;I<Points.Num();++I)
+        Batch.Indices.Append({Start,Start+I,Start+I-1});
 }
 
 void FFlightWorld::Box(FVector Center, FVector Dimensions, FLinearColor Tint, float YawDeg)
@@ -673,12 +743,22 @@ void FFlightWorldData::Environment()
     {
         Base->EnsureIsComplete();
         CloudMaterial.Reset(UMaterialInstanceDynamic::Create(Base,Owner));
+        // The stock cloud material advects using engine uptime, even while
+        // the watch is paused. Hold its wind for the paired navigation
+        // heat check so an intervening cloud shadow cannot disguise a leak.
+        // Keep the scenario cloud coverage, lighting and both sensor passes.
+        if(FParse::Param(FCommandLine::Get(),TEXT("WatchBlueQA")) &&
+           FParse::Param(FCommandLine::Get(),TEXT("WatchBlueThermalQA")) && CloudMaterial.IsValid())
+        {
+            CloudMaterial->SetVectorParameterValue(TEXT("Layout_WindControls"),FLinearColor::Transparent);
+            UE_LOG(LogTemp,Display,TEXT("Blue thermal pair holding cloud wind"));
+        }
         Cloud->SetMaterial(CloudMaterial.Get());
     }
     Light(32400.f,.2f);
 }
 
-void FFlightWorldData::Light(float Seconds, float Weather, double Solar, double SolarAz, bool FreeCamera)
+void FFlightWorldData::Light(float Seconds, float Weather, double Solar, double SolarAz, bool FreeCamera,FNavigationLight Moon)
 {
     const double Angle = (Seconds / 86400. - .5)*Tau;
     const double Elevation = Solar<=90.?Solar:73. * FMath::Cos(Angle);
@@ -687,12 +767,37 @@ void FFlightWorldData::Light(float Seconds, float Weather, double Solar, double 
     const float Gold = Ramp(30.,1.,Elevation);
     if(NightRig) NightRig->SetVisibility(Elevation<4.);
     const float Brightness = Day * (1.f-.63f*Weather);
-    // A dim cool illuminant substitutes for moonlight after sunset.
-    Sun->SetWorldRotation(FRotator(-FMath::Max(4., FMath::Abs(Elevation)), (Solar<=90.?SolarAz+180.:FMath::RadiansToDegrees(Angle)-Bearing) + (Elevation < 0. ? 180. : 0.), 0.));
+    // Do not swing the sunlight 180 degrees when a forward optical camera
+    // crosses sunset. Dim it in place and light the ground from the actual
+    // lunar bearing when the moon is up. No second shadow map or fake disk.
+    const bool Navigation=Moon.Active() && Solar<=90.;
+    const float Reflected=Navigation?float(Moon.MoonPower(Elevation,Weather)):0.f;
+    if(Reflected>0.f && !MoonLamp)
+    {
+        MoonLamp=Attach<UDirectionalLightComponent>(Stage.Get());
+        MoonLamp->SetCastShadows(false);
+        MoonLamp->SetAtmosphereSunLight(false);
+        MoonLamp->SetLightColor(FLinearColor(.59f,.68f,.86f));
+    }
+    if(MoonLamp)
+    {
+        if(Reflected>0.f) MoonLamp->SetWorldRotation(FRotator(-Moon.Elevation,Moon.Bearing+180.,0.));
+        MoonLamp->SetIntensity(Reflected);
+    }
+    const double Heading=Solar<=90.?SolarAz+180.:FMath::RadiansToDegrees(Angle)-Bearing;
+    Sun->SetWorldRotation(Navigation?FRotator(-Elevation,Heading,0.):
+        FRotator(-FMath::Max(4.,FMath::Abs(Elevation)),Heading+(Elevation<0.?180.:0.),0.));
     Sun->SetLightColor(FMath::Lerp(FLinearColor(.47,.59,.86), FLinearColor(1.,.982-.24*Gold,.93-.41*Gold), Day));
-    Sun->SetIntensity(.092f + Brightness*(Scene<3?9.3f:8.2f));
-    Sky->SetIntensity((Scene>=3?.77f:.96f) + Weather*.52f);
-    Fog->SetFogInscatteringColor(FLinearColor(.35f,.45f,.56f) * (.015f+.85f*Brightness));
+    const float Direct=Navigation?float(FNavigationLight::SunPower(Elevation)):1.f;
+    Sun->SetIntensity(Direct*(.092f + Brightness*(Scene<3?9.3f:8.2f)));
+    // At the solar horizon the atmosphere loses its direct source before
+    // it loses its diffuse sky. Restore cool fill and localise the remaining
+    // amber light along the actual evening or morning solar azimuth.
+    const float Twilight=Navigation?float(FNavigationLight::Twilight(Elevation)):0.f;
+    Sky->SetIntensity((Scene>=3?.77f:.96f) + Weather*.52f + 1.15f*Twilight);
+    const FLinearColor Scatter=FLinearColor(.35f,.45f,.56f)*(.015f+.85f*Brightness);
+    Fog->SetFogInscatteringColor(Scatter+FLinearColor(.044f,.073f,.146f,0.f)*Twilight);
+    Fog->SetDirectionalInscatteringColor(FLinearColor(.46f,.166f,.046f)*Twilight*(1.f-.8f*Weather));
     // The default engine cloud field still produces opaque cells at zero
     // coverage. Do not let them erase clear-sky traffic in the hold view.
     constexpr float TraceCover=.02f;
@@ -711,6 +816,10 @@ void FFlightWorldData::Light(float Seconds, float Weather, double Solar, double 
         // The free camera is at the simulated altitude. Only the
         // compressed evidence camera needs a separate planar weather pass.
         const bool Forward=Overflight && FreeCamera;
+        // Sky pixels have effectively infinite depth. Stop the flat fog
+        // integral at the free lens's 150 km reach (sensor-horizon.js).
+        // The atmosphere continues beyond it. Zero restores the other views.
+        Fog->SetEndDistance(Forward ? 15000000.f : 0.f);
         if(Forward && !NavigationClouds.IsValid())
         {
             if(auto* Base=LoadObject<UMaterialInterface>(nullptr,
@@ -822,6 +931,42 @@ double FFlightWorldData::SurfaceHeight(double X,double Y) const
     return Cliffs.Offset(X,Y)+Ridges.Height(X,Y,GroundSamples,Base);
 }
 
+// Guam's eastern shelf has a 2 m cliff mesh but the water phase still uses
+// the 14 m atlas. Smooth its axis-distance steps before the 18 m sea mesh
+// resamples them. Retain the original distance for tint and all terrain.
+static double GuamBreakerDistance(const FFieldAtlas& Survey,double X,double Y,double Shore)
+{
+    if(!Survey.Ready() || X<=1200. || X>=5600. || FMath::Abs(Y)>=2330. || FMath::Abs(Shore)>=172.)
+        return Shore;
+    const double Blend=Ramp(1200.,1700.,X)*(1.-Ramp(5200.,5600.,X))*
+        (1.-Ramp(2170.,2330.,FMath::Abs(Y)))*(1.-Ramp(106.,172.,FMath::Abs(Shore)));
+    // This window stays entirely in the regular part of the atlas. A
+    // binomial filter of radius two has a standard deviation of one cell.
+    const double D=FFieldAtlas::Interpolate(X,Y,[&Survey](int32 K)
+    {
+        static constexpr int32 Weight[5]={1,4,6,4,1};
+        int32 Sum=0, Along=0, Across=0;
+        for(int32 J=-2;J<=2;++J)
+            for(int32 I=-2;I<=2;++I)
+            {
+                const int32 Tap=Weight[J+2]*Weight[I+2]*Survey.Grid[K+J*FFieldAtlas::Width+I].Shore;
+                Sum+=Tap;
+                Along+=I*Tap;
+                Across+=J*Tap;
+            }
+        // The same taps give the local gradient in atlas axes. Blend the
+        // local stretch with the mean axis-path stretch to reject outliers.
+        constexpr double Units=8./256., Cell=FFieldAtlas::Pitch;
+        const double Slope=FMath::Sqrt(double(Along)*Along+double(Across)*Across)*Units/Cell;
+        const double Scale=.5*(UE_DOUBLE_PI*.25+1./FMath::Clamp(Slope,1.,FMath::Sqrt(2.)));
+        // Samples measure to the opposite cell centre. Remove the
+        // half-cell bias smoothly so the sign survives the crossing.
+        const double Raw=Sum*Units;
+        return Raw*(1.-.5*Cell/FMath::Sqrt(Cell*Cell+Raw*Raw))*Scale;
+    });
+    return FMath::Lerp(Shore,D,Blend);
+}
+
 void FFlightWorldData::Ocean()
 {
     // A dense grid over the littoral gives way to a curved horizon.
@@ -866,7 +1011,7 @@ void FFlightWorldData::Ocean()
                 FVector::UpVector, WaterTint*(1.f + Noise(X,Y,230.)*.12f),0,.22f);
             // Other open seas keep a zero channel. Positive bias lets the
             // pixel shader distinguish signed coastal distances from deep sea.
-            if(CoastalField) Water.UV.Last().Y=2048.-Shoreline;
+            if(CoastalField) Water.UV.Last().Y=2048.-(Scene==2 ? GuamBreakerDistance(Survey,X,Y,Shoreline) : Shoreline);
             const int32 Prev = K - (2*Radius+1);
             if (I > -Radius && J > -Radius) Water.Indices.Append({Prev-1,K,Prev,Prev-1,K-1,K});
         }
@@ -973,7 +1118,11 @@ void FFlightWorldData::Landscape()
             const float Tone=1.f+.23f*Noise(X,Y,38.)+.12f*Noise(X,Y,114.);
             const bool Mineral=Inland<22. || ((Cell.Cover==60 || Built) && Apron<.5f);
             Land.Vertex(FVector(X,Y,Z),FVector::UpVector,Tint*Tone,Mineral?Rock:Turf,.94f);
-            // Negative UV.y is a continuous crop mask, zero on airfield clearings.
+            // On natural rock only, -.125 identifies the pale inland gravel.
+            // Turf retains its independent crop and drying channels.
+            if(Scene==0 && Cell.Cover==60 && Apron==0.f && Inland>86. &&
+               (X< -400. || X>3010. || FMath::Abs(Y)>680.) && BasaGravel(Survey,I,J))
+                Land.UV.Last().Y=-.125;
             if (Cell.Cover==40) Land.UV.Last().Y=-Rows*(1.-Apron)*Ramp(38.,86.,Inland);
             if (Apron>.5f) Land.UV.Last().Y=Dry*Ramp(.5,1.,Apron)*(Scene==2?.51:Scene==1?.60:.71);
             // The opaque water surface covers the submerged mesh. Retain the
@@ -1037,12 +1186,27 @@ void FFlightWorldData::Runway(double Start, double Center, double Span, double W
     const double Overrun=Scene==0 ? 151. : Scene==1 ? 40. : Center==0. ? 150. : 246.;
     const double Total=Span+2.*Overrun;
     Land.Rect(FVector(Mid,Center,-.073),Total+7.,Width+10.,Color(0x777263),Paving);
-    Land.Rect(FVector(Mid,Center,-.042),Total,Width+3.,Color(0x474843),Tarmac);
+    if(Scene==2)
+    {
+        // Both eastern overruns read as pale concrete in the local Guam
+        // survey. Split the existing plate at the last threshold, keeping
+        // the same footprint, taxiway overlap, paint and approach lights.
+        Land.Rect(FVector(Mid-Overrun*.5,Center,-.042),Total-Overrun,Width+3.,Color(0x474843),Tarmac);
+        Land.Rect(FVector(Start+Span+Overrun*.5,Center,-.042),Overrun,Width+3.,Deck*.96f,Paving);
+    }
+    else Land.Rect(FVector(Mid,Center,-.042),Total,Width+3.,Color(0x474843),Tarmac);
     if(Scene==1) Land.Rect(FVector(-117.,0.,-.055),157.,43.,Color(0x50524c),Tarmac);
 
     // Longitudinal resurfacing passes, with visible, slightly irregular
     // boundaries between fresh tar and worn concrete on the centre bays.
     FAirsideDetail Finish{Solid,Land};
+    // Tag both receiving asphalt and the existing threshold bars. This
+    // coordinate is reserved for the 45 m Bautista runway in M_Land.
+    auto ThresholdUV = [&](int32 Begin)
+    {
+        if(Scene==1)
+            for(int32 K=Begin;K<Land.UV.Num();++K) Land.UV[K].Y=12.;
+    };
     const int32 Bands = Scene == 2 ? 11 : 9;
     for (int32 I = 0; I < Bands; ++I)
     {
@@ -1052,7 +1216,9 @@ void FFlightWorldData::Runway(double Start, double Center, double Span, double W
         while (A < Span)
         {
             const double B = FMath::Min(Span,A + Range(75,248));
+            const int32 First=Land.UV.Num();
             Finish.RunwayBay(Start,Span,Center,A,B,Y,Width/Bands,Deck*(Tone*Range(.95f,1.04f)),Scene==2);
+            if(A<42. || B>Span-42.) ThresholdUV(First);
             A = B;
         }
     }
@@ -1159,8 +1325,10 @@ void FFlightWorldData::Runway(double Start, double Center, double Span, double W
             const int32 Stripes = Width > 50. ? 8 : 6;
             for (int32 I = 0; I < Stripes; ++I)
             {
+                const int32 First=Land.UV.Num();
                 Finish.PaintBar(Origin+Dir*21.5,Center+Dir*S*(2.4+3.56*I),.012,
                                 30.,1.78,White*Range(.82f,1.f),Deck);
+                ThresholdUV(First);
                 Beacon({Origin-Dir,Center+S*(2.4+3.56*I),.16},.47,Color(End?0xff2d1e:0x4fedac));
                 Solid.Block(FVector(Origin-Dir,Center+S*(2.4+3.56*I),.155),FVector(.25,.22,.23),Color(0x4fedac),0.,Emitter);
             }
@@ -1275,7 +1443,7 @@ void FFlightWorldData::Facilities()
     // Join the opposite edges at shared mitres. The painted guide line and
     // its two borders follow the same bends as the surface, including all
     // the oblique connections to the strips.
-    auto Lane = [&](const TArray<FVector2D>& Path,double Width,bool Service=false)
+    auto Lane = [&](const TArray<FVector2D>& Path,double Width,bool Service=false,float CivilPour=0.f)
     {
         const int32 Last=Path.Num()-1;
         TArray<FVector> Offset;
@@ -1293,6 +1461,40 @@ void FFlightWorldData::Facilities()
             auto Strip = [&](double Y,double W,double Z,FLinearColor Hue,int32 Finish)
             {
                 const FVector A(Path[I].X,Path[I].Y,Z), B(Path[I+1].X,Path[I+1].Y,Z);
+                // Keep painted borders out of the two southern junctions.
+                // The curved returns pick up both lines at the tangencies.
+                if(Scene==2 && Finish==Paint && Y!=0. && Path[I+1].Y>=274.)
+                {
+                    const auto Piece=[&](double Start,double Stop)
+                    {
+                        const auto At=[&](double U,double Side)
+                        {
+                            return FMath::Lerp(A,B,U)+FMath::Lerp(Offset[I],Offset[I+1],U)*Side;
+                        };
+                        if(Stop>Start)
+                            Land.Quad(At(Start,Y-W*.5),At(Stop,Y-W*.5),
+                                At(Stop,Y+W*.5),At(Start,Y+W*.5),Hue,Finish);
+                    };
+                    if(Width==41. && Y<0. && B.X>A.X)
+                    {
+                        double Begin=0.;
+                        for(double Junction : {1532.,2139.})
+                        {
+                            const double Mouth=Junction>2000.?32.5:26.;
+                            const double L=FMath::Clamp((Junction-Mouth-A.X)/(B.X-A.X),0.,1.);
+                            const double R=FMath::Clamp((Junction+Mouth-A.X)/(B.X-A.X),0.,1.);
+                            Piece(Begin,L);
+                            Begin=R;
+                        }
+                        Piece(Begin,1.);
+                        return;
+                    }
+                    if((Width==34. || Width==43.) && A.Y==0. && B.Y==274.)
+                    {
+                        Piece(0.,1.-(Width==43.?31.5:29.5)/274.);
+                        return;
+                    }
+                }
                 Land.Quad(A+Offset[I]*(Y-W*.5),B+Offset[I+1]*(Y-W*.5),
                     B+Offset[I+1]*(Y+W*.5),A+Offset[I]*(Y+W*.5),Hue,Finish);
             };
@@ -1314,10 +1516,11 @@ void FFlightWorldData::Facilities()
                     for(double S:{-1.,1.}) Strip(S*(Width*.5-.29),.105,-.057,Bone*.77f,Paint);
                 continue;
             }
-            const bool Concrete=Scene==2;
+            const bool Concrete=Scene==2 || CivilPour>0.f;
+            const float Pour=CivilPour>0.f ? CivilPour : .94f;
             Strip(0.,Width+4.,-.057,Color(0x79766d),Paving);
             Detail.TaxiSurface(Path[I],Path[I+1],Offset[I],Offset[I+1],Width,
-                               Concrete ? Cement*.94f : Tar,Concrete);
+                               Concrete ? Cement*Pour : Tar,Concrete);
             Strip(0.,.31,-.011,Yellow,Paint);
             // Inset fittings follow the painted centreline through the
             // bends. Leave both runway surfaces and their shoulders clear.
@@ -1451,11 +1654,13 @@ void FFlightWorldData::Facilities()
     if(Scene==1)
     {
         // Puerto Princesa: only the western civil apron has a parallel lane.
-        // Two shorter, opposing ramps have separate diagonal entries.
+        // The two 24 m returns and their parallel taxiway read as light
+        // concrete in the local survey. The west bend is more weathered.
+        // The narrower link at X=681 m and the other spurs remain asphalt.
         Lane({{20,0},{3,-6},{-9,-13},{-17,-26},{-18,-129},{-17,-148},
-              {-14,-158},{-8,-166},{4,-176},{10,-178},{128,-179},{448,-181},{681,-180}},24.);
-        Lane({{547,0},{564,-4},{577,-14},{585,-31},{586,-180}},24.);
-        Lane({{585,-31},{592,-18},{600,-9},{618,0}},24.);
+              {-14,-158},{-8,-166},{4,-176},{10,-178},{128,-179},{448,-181},{681,-180}},24.,false,.86f);
+        Lane({{547,0},{564,-4},{577,-14},{585,-31},{586,-180}},24.,false,1.02f);
+        Lane({{585,-31},{592,-18},{600,-9},{618,0}},24.,false,1.02f);
         Lane({{682,0},{681,-230}},15.);
         Lane({{105,0},{84,11},{35,54},{31,67},{30,97}},16.);
         Lane({{867,0},{880,10},{969,98},{1103,99},{1122,88},{1207,0}},17.);
@@ -1582,8 +1787,7 @@ void FFlightWorldData::Facilities()
     Apron(1819.,2001.,172.,246.,Cement);
     Apron(2564.,3130.,286.,395.,Cement);
     Apron(3220.,3442.,288.,395.,Cement*.95f);
-    Apron(264.,2084.,-950.,-841.,Cement);
-    Apron(195.,1235.,-1112.,-950.,Cement*1.08f);
+#include "AndersenRamp.inl"
     Apron(1416.,1841.,-1110.,-950.,Cement*.72f);
     Apron(3334.,3478.,-915.,-853.,Cement*.74f);
     Lane({{323.,-1023.},{1206.,-1023.}},22.,true);
@@ -1610,6 +1814,7 @@ void FFlightWorldData::Facilities()
         }
     }
 #include "Terrace.inl"
+#include "SouthTurns.inl"
     for(int32 I=0;I<12;++I)
     {
         const double X=404.+I*139.;
@@ -1986,6 +2191,26 @@ void FFlightWorldData::Surroundings()
     }
     if(Scene==1)
     {
+        // The mown verge inside the Puerto Princesa return extends west
+        // of the long grass strip. Keep the shoulder, lights and the
+        // curved taxi corridor clear. Use a separate random stream so
+        // this patch cannot change the rest of the field.
+        FRandomStream Border(53157);
+        for(int32 I=0;I<2600;++I)
+        {
+            const double X=Border.FRandRange(10.f,62.f);
+            const double Y=Border.FRandRange(-64.f,-33.f);
+            const double Track=35.-28.*FMath::Sin(UE_PI*(1.+Y/68.));
+            const float Clear=Ramp(7.,12.,FMath::Abs(X-Track));
+            const float Growth=Ramp(-.44,.48,Noise(X,Y,3.8)+.38*Noise(X,Y,1.1));
+            if(Border.FRand()>=Clear*(.22f+.72f*Growth)) continue;
+            const float Width=Border.FRandRange(.62f,1.13f);
+            const float BladeHeight=Width*(.30f+.27f*Growth)*(.67f+.33f*Ramp(33.,44.,-Y));
+            const bool Straw=Border.FRand()<DryGrass(Scene,X,Y)+.22f-.35f*Growth;
+            Plants.Plant(Straw?FFieldGrove::Straw:FFieldGrove::Reeds,
+                         {X,Y,SurfaceHeight(X,Y)-.012},Border.FRandRange(0.f,360.f),Width,BladeHeight);
+        }
+
         // Drainage along the north service lane is more overgrown than
         // the runway strip. Leave room for the maintenance turnouts.
         for(int32 I=0;I<6800;++I)

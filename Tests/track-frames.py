@@ -25,6 +25,15 @@ assert not list(run.rglob('Frame-*.png')) and not list(run.rglob('Screen-*.png')
 assert len(list(run.glob('QA-*.png')))==len(list(run.glob('QA-*.json')))==steps
 watch=read(slot/'Watch.txt')
 assert watch['time']==watch['high']==14500 and watch['seed']==42
+# The chart card is independent of the sensor and is private to the shelf.
+quick,=list((run/'Saves').glob('*/Shelf.json'))
+entry=read(quick)
+assert entry['quick'] and entry['view']['track']=='MQ9-2'
+assert entry['view']['panel'] and entry['view']['asset']!=1
+at_save=read(quick.parent/'Watch.txt')
+assert at_save['time']==at_save['high']==0 and not at_save['record']['orders']
+assert 'track' not in at_save and 'track' not in at_save['record']
+assert quick.parent!=slot and (run/'Previous.txt').is_file()
 record=watch['record']
 assert not record.get('shots') and not record.get('reports')
 first,last=record['orders']
@@ -33,12 +42,15 @@ assert last['t']==14500 and last['crew']=='reject'
 for i in range(1,steps+1):
     row=read(run/f'QA-{i:02}.json')
     assert row['step']==i and row['rate']==0 and row['resume']==(4 if i<8 else 1)
+    if i==12:
+        assert row['asset']==entry['view']['asset'] and row['asset']!=row['picked']
+        assert row['track']['id']==entry['view']['track']
     transit=compact and 13<=i<=15
     high=0 if i<13 else 600 if transit else 7800 if compact and i==16 else 14500
     assert row['t']==(7800 if i==steps-1 else high)
     if compact:
         assert row['high']==high
-        if i==10: assert abs(row['range']-477.5)<.01
+        if i==10: assert abs(row['range']-(382-100)*1.25)<.01
         if i==11: assert abs(row['range']-65)<.01
     with Image.open(run/f'QA-{i:02}.png') as image:
         assert image.size==size

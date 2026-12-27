@@ -80,12 +80,72 @@ def low_cover(rgb,height,z,cover):
     blend=.59*low*dry*grass*edge
     return rgb+np.clip(high-rgb,0.,60.)*blend[...,None]
 
+def subi_water(rgb,height,cover):
+    """Interpolate the old open-ocean cloud fill inside Subi's lagoon.
+
+    The original without_cloud() replaced some gaps with the same deep-sea
+    colour. The archived rasters have no confidence channel, so we can infer
+    likely gaps from connected flat areas only. This is display colour, never
+    a new observation, sounding or shoreline.
+    """
+    _,_,width,height_m,nx,ny=AREAS['subi']
+    step=(height_m/ny,width/nx)
+    r,g,b=rgb.transpose(2,0,1)
+    # Open the dark marine mask at 240 m to disconnect the narrow entrance.
+    # Keep the basin containing the centre of this specific survey.
+    marine=(height< -8.)&(cover==80)&(r<38)&(g<68)&(b<120)
+    cores,_=ndi.label(ndi.distance_transform_edt(marine,sampling=step)>240.)
+    core=cores[ny//2,nx//2]
+    if not core or core in np.r_[cores[0],cores[-1],cores[:,0],cores[:,-1]]:
+        raise ValueError('Subi lagoon is not isolated from the open ocean')
+    pool=marine&(ndi.distance_transform_edt(cores!=core,sampling=step)<=240.)
+    # The open-sea mode in the 4242bba Subi tile is sRGB (18,30,55).
+    # Allow for the original WebP compression, exclude isolated dark pixels.
+    groups,_=ndi.label(pool&(r<25)&(g<38)&(b<=60))
+    gaps=(groups!=0)&(np.bincount(groups.ravel())[groups]>=64)
+    if not gaps.any():
+        return rgb
+    distance=ndi.distance_transform_edt(~gaps,sampling=step)
+    def fade(a,b,v):
+        t=np.clip((v-a)/(b-a),0.,1.)
+        return t*t*(3.-2.*t)
+    # Blend away the resampled edges of the fill. Protect turquoise shelf,
+    # foreground detail, coastline, and the original dark entrance channel.
+    weight=(.84*pool*(1.-fade(14.,80.,distance))*fade(9.,13.,-height)*
+            (1.-fade(69.,82.,b))*(1.-fade(40.,51.,g)))
+    # Leave a physical guard for the +/-8 unsharp kernel and the entire
+    # 8x8 4:4:4 JPEG block. Even diagonally, neither can reach the shelf.
+    guard=15.*np.hypot(*step)
+    weight*=fade(guard,guard+60.,ndi.distance_transform_edt(pool,sampling=step))
+    donors=pool&(distance>80.)&(height< -13.)&(g<52)&(b>=63)&(b<=97)
+    # Normalized convolution on 8 x 8 blocks. Begin with broad support for
+    # wide gaps, favour closer observations as their coverage increases.
+    sample=np.dstack((rgb,np.ones_like(r)))*donors[:,:,None]
+    blocks=sample.reshape(ny//8,8,nx//8,8,4).mean(axis=(1,3))
+    rows,cols=np.nonzero(weight)
+    uv=((rows+.5)/8.-.5,(cols+.5)/8.-.5)
+    colour=None
+    for radius in (420.,180.,72.):
+        smooth=ndi.gaussian_filter(blocks,(radius/step[0]/8.,radius/step[1]/8.,0.))
+        sums=np.stack([ndi.map_coordinates(band,uv,order=1) for band in smooth.transpose(2,0,1)],axis=1)
+        count=sums[:,3:4]
+        if colour is None and np.min(count)<.001:
+            raise ValueError('Missing Subi colour support')
+        local=sums[:,:3]/np.maximum(count,1.e-8)
+        colour=local if colour is None else colour+fade(.01,.16,count)*(local-colour)
+    result=rgb.copy()
+    result[rows,cols]+=weight[rows,cols,None]*(colour-rgb[rows,cols])
+    return result
+
 def bake(name,model,trees):
     x,y=axes(name)
     # Read the highest available colour channel before interpolating the
     # terrain mesh. Preserve local scene offsets when reusing a site.
     tiles=[legacy(name,x,y[k:k+128]) for k in range(0,len(y),128)]
     rgb=np.concatenate([v[1] for v in tiles]).astype('f4')
+    if name=='subi':
+        rgb=subi_water(rgb,np.concatenate([v[0] for v in tiles]),
+                       np.concatenate([v[2] for v in tiles]))
     # Mild bounded local contrast counters the previous two sampling passes.
     for band in rgb.transpose(2,0,1):
         band+=np.clip((band-ndi.gaussian_filter(band,2.))*.47,-17,17)
@@ -107,8 +167,15 @@ def bake(name,model,trees):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--depth',type=Path,default=SAVED/'GeoInputs/HHU24SWDSCS.nc')
-    parser.add_argument('--trees',type=Path,required=True)
+    parser.add_argument('--trees',type=Path)
+    parser.add_argument('--subi-only',action='store_true',
+                        help='Rebuild the Subi colour texture from local tiles only')
     args=parser.parse_args()
+    if args.subi_only:
+        bake('subi',None,None)
+        raise SystemExit(0)
+    if args.trees is None:
+        parser.error('--trees is required for a full coastal bake')
     model=depth_model(args.depth)
     for key in COAST:
         bake(key,model,args.trees)

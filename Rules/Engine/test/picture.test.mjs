@@ -7,7 +7,8 @@ import {briefHour,metocBrief} from '../src/weather-field.js';
 import {positionAt} from '../src/timeline.js';
 import {reachOf} from '../src/sensors.js';
 import {sunLocal} from '../src/geo.js';
-import {openGame,siteState,targetsAt,taskingOptions} from '../src/game.js';
+import {drawnRoute} from '../src/blue-flight.js';
+import {simulate,aircraftAt,openGame,siteState,targetsAt,taskingOptions} from '../src/game.js';
 
 const fixture='4242bba:frontend/tests/fixtures/world-42.json';
 const w=JSON.parse(execFileSync('git',['show',fixture],{cwd:new URL('../',import.meta.url),maxBuffer:8e6}));
@@ -68,4 +69,35 @@ test('observation exhibits use the original exercise status and local sunlight',
       assert.deepEqual(shown.sun,sunLocal(s.lat,s.lon,Date.parse(w.epoch)+t*1000));
     }
   }
+});
+
+test('aircraft trails show the flown hour, include both holding orbits and rewind without writing',()=>{
+  const clean=query('save').save;
+  const save={...clean,orders:[{id:'ORD-001',t:0,asset:'MQ9-3',pir:'PIR-2',profile:'close',runway:true}],seq:1};
+  const sim=simulate(w,save);
+  query('open',{world:w,save});
+  const opened=query('save').save;
+  const fleet=w.assets.filter(a=>a.side==='blue' && a.kind==='aircraft' && a.profiles);
+  const plans=new Map(fleet.map(a=>[a.id,drawnRoute(w,sim,a).map(({lat,lon,alt,t})=>({lat,lon,alt,t}))]));
+  for(const t of [0,1,37.5,1800,14630,14644.99,14645,15210,43200,86400,15210,0]){
+    const {airTrails}=query('picture',{t});
+    const visible=fleet.filter(a=>aircraftAt(sim,a.id,t).airborne);
+    assert.deepEqual(Object.keys(airTrails).sort(),visible.map(a=>a.id).sort());
+    if(t===14630) for(const id of ['MQ9-3','MQ4C-1','RQ4-1']) assert.equal(airTrails[id].length,96);
+    for(const a of visible){
+      const expected=[];
+      for(let i=0;i<96;i++){
+        const when=Math.max(0,t-3600*(96-i)/96);
+        if(when===0 && t<=3600*(95-i)/96) continue;
+        const p=positionAt(plans.get(a.id),when);
+        expected.push([p.lat,p.lon,Math.max(1.5,p.alt||0)]);
+      }
+      assert.equal(airTrails[a.id].length,expected.length);
+      for(const [i,point] of expected.entries())
+        assert.ok(point.every((v,j)=>Math.abs(airTrails[a.id][i][j]-v)<1.e-8),[a.id,t,i]);
+    }
+  }
+  assert.deepEqual(query('save').save,opened);
+  query('open',{world:w,save:clean});
+  assert.ok(!query('picture',{t:14630}).airTrails['MQ9-3']);
 });

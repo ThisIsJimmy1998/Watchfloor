@@ -2,6 +2,9 @@
 // reference captures, then compare the same planet with and without weather.
 if(TransitionQA && FParse::Param(FCommandLine::Get(),TEXT("WatchClockQA")))
 {
+    // TickInput samples the physical cursor again on every draw. Keep
+    // hover out of each passive comparison frame, including the capture.
+    MX=MY=-1;
     const int Step=PreviewStep;
     constexpr double At[]={0,0,0,0,0,0,
         0,14400,28800,32400,34200,34230,34260,34320,36000,39600,57600,75600,78300,79200,82800,
@@ -16,7 +19,7 @@ if(TransitionQA && FParse::Param(FCommandLine::Get(),TEXT("WatchClockQA")))
     }
     if(PreviewFrame==1)
     {
-        NotifyUntil=0; MX=MY=-1;
+        NotifyUntil=0;
         if(Step==1)
         {
             Heavy=false; ReviewSeed=42; Start(false);

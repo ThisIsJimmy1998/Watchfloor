@@ -70,14 +70,14 @@ void ACoralHUD::Header()
     {
         float X=240+I*168;
         Screen Dest=I==0?Screen::Desk:I==1?Screen::Plan:I==2?Screen::Image:I==3?Screen::Report:Screen::Log;
-        const bool Active=Dest==Page;
+        const bool Active=Dest==Page || (Dest==Screen::Image && Page==Screen::Library);
         const bool Hover=Inside(X,0,168,75);
         if(Active || Hover) Fill(X,0,168,75,Active?Ink(0x112e39):Panel);
         if(Active) Fill(X,73,168,3,Teal);
         Label(Zero(I+1),X+16,29,14,Active?Teal:Fog,2);
         Label(Tabs[I],X+43,27,17,Active||Hover?Paper:Fog,Active?1:5,0,117);
         if(Tap(X,0,168,76)) {
-            Page=Dest;
+            if(Dest==Screen::Image) OpenImageLibrary(); else Page=Dest;
             if(Dest!=Screen::Report) Board.FromReports=false;
             if(Dest==Screen::Desk || Dest==Screen::Plan) PanelClosed=false;
         }

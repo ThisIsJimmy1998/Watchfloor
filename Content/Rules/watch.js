@@ -947,10 +947,10 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
   function trace(f, t) {
     const inside = Math.max(f.from, Math.min(f.until, t)), outside = t - inside;
     const rate2 = f.hand * f.speed / f.radius;
-    const turn4 = f.offset + (inside - f.from) * rate2;
+    const turn5 = f.offset + (inside - f.from) * rate2;
     const k = Math.min(1, Math.abs(outside) / 25);
     const bend = outside * rate2 * (1 - k) ** 3;
-    const a = turn4 + bend;
+    const a = turn5 + bend;
     const travel2 = outside * f.speed - bend * f.radius / f.hand;
     const e = f.radius * Math.sin(a) + f.hand * travel2 * Math.cos(a);
     const n = f.radius * Math.cos(a) - f.hand * travel2 * Math.sin(a);
@@ -1031,9 +1031,9 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
     const blend = u * u * (3 - 2 * u), average = u * u * u * (1 - 0.5 * u);
     const w0 = change.angular ?? ship.rate / from2, w1 = ship.rate / to;
     const a = angle + duration * (u * w0 + average * (w1 - w0)) + w1 * Math.max(elapsed - duration, 0);
-    const turn4 = Math.min(1, elapsed / 120), drift = change.radial ?? 0;
-    const radius2 = from2 + (to - from2) * blend + drift * elapsed * (1 - turn4) ** 2;
-    const radial = (to - from2) * 6 * u * (1 - u) / duration + drift * (1 - turn4) * (1 - 3 * turn4);
+    const turn5 = Math.min(1, elapsed / 120), drift = change.radial ?? 0;
+    const radius2 = from2 + (to - from2) * blend + drift * elapsed * (1 - turn5) ** 2;
+    const radial = (to - from2) * 6 * u * (1 - u) / duration + drift * (1 - turn5) * (1 - 3 * turn5);
     const angular = w0 + (w1 - w0) * blend;
     const tangential = R_EARTH * Math.sin(radius2 / R_EARTH) * angular;
     return {
@@ -1453,10 +1453,10 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
     };
   }
   function stageOf(doctrine, snap) {
-    const stages = doctrine.stages, { turn: turn4, max_turn: maxTurn = 4 } = snap;
+    const stages = doctrine.stages, { turn: turn5, max_turn: maxTurn = 4 } = snap;
     if (snap.stage) return stages.find((s) => s.key === snap.stage) || stages[0];
-    if (turn4 <= 1) return stages[0];
-    return turn4 <= Math.max(2, Math.floor((maxTurn + 1) / 2)) ? stages[1] : stages[2];
+    if (turn5 <= 1) return stages[0];
+    return turn5 <= Math.max(2, Math.floor((maxTurn + 1) / 2)) ? stages[1] : stages[2];
   }
   var timed = (snap) => snap.t != null;
   function estimate2(doctrine, snap) {
@@ -1512,7 +1512,7 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
   }
   function candidates(doctrine, snap) {
     if (!Object.keys(LINE_OF).length) for (const [k, v] of Object.entries(doctrine.lines)) for (const m of v.moves) LINE_OF[m] = k;
-    const { observations: obs, turn: turn4 } = snap, est = estimate2(doctrine, snap), st = stageOf(doctrine, snap);
+    const { observations: obs, turn: turn5 } = snap, est = estimate2(doctrine, snap), st = stageOf(doctrine, snap);
     const now = timed(snap), tempo = snap.tempo || {}, hours = (name) => (tempo[name] ?? 0) * HOUR2;
     const main = new Set(est.mainEffort), lesser = new Set(est.otherActivity), det = est.detections;
     const likely = Object.fromEntries((est.forecast || []).map((p) => [p.sector, p.confidence]));
@@ -1525,7 +1525,7 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
     const hist = obs.filter((o) => o.kind === "own_history");
     const used = (type, target) => hist.filter((o) => o.action === type && o.target === target);
     const last = (type, target) => Math.max(-9, ...used(type, target).map((o) => o.turn_used));
-    const final = turn4 >= (snap.max_turn ?? 4), out = [];
+    const final = turn5 >= (snap.max_turn ?? 4), out = [];
     const interrupted = now && hist.some((o) => o.action === "SAT_INTERRUPTION" && snap.t - o.t_used < hours("interrupt_every"));
     const resting = now && hist.some((o) => o.action === "COMMS_DISRUPTION" && snap.t < (o.until ?? o.t_used) + hours("channel_rest"));
     function add(type, target, provenance, score, why) {
@@ -1546,9 +1546,9 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
         repeat = used(type, target).some((o) => snap.t - (o.until ?? o.t_used) < hours("again")) ? 0.55 : 1;
       } else {
         if (doctrine.delayed.includes(type) && final) return;
-        repeat = last(type, target) === turn4 - 1 ? 0.55 : 1;
+        repeat = last(type, target) === turn5 - 1 ? 0.55 : 1;
       }
-      const judgment = snap.seed == null ? 1 : 0.92 + 0.16 * roll(snap.seed, `red:${now ? st.key : turn4}:${type}:${target}`);
+      const judgment = snap.seed == null ? 1 : 0.92 + 0.16 * roll(snap.seed, `red:${now ? st.key : turn5}:${type}:${target}`);
       out.push({
         type,
         target,
@@ -2617,6 +2617,40 @@ The estimate is dead-reckoned from that report.`,
   // src/star-catalogue.js
   var RAD7 = Math.PI / 180;
   var TAU2 = 2 * Math.PI;
+  var daysOf = (ms) => ms / 864e5 - 10957.5;
+  var turn2 = (degrees2) => (degrees2 % 360 + 360) % 360 * RAD7;
+  var siderealTime = (ms) => turn2(280.46061837 + 360.98564736629 * daysOf(ms));
+  var apply = (m, v) => [m[0] * v[0] + m[1] * v[1] + m[2] * v[2], m[3] * v[0] + m[4] * v[1] + m[5] * v[2], m[6] * v[0] + m[7] * v[1] + m[8] * v[2]];
+  function local(lat, lon, ms) {
+    const L = siderealTime(ms) + lon * RAD7, cl = Math.cos(L), sl = Math.sin(L), cp = Math.cos(lat * RAD7), sp = Math.sin(lat * RAD7);
+    return [-sl, cl, 0, cp * cl, cp * sl, sp, sp * cl, sp * sl, -cp];
+  }
+  var horizontal = (v) => ({ x: v[0], y: v[1], z: v[2], altitude: Math.asin(Math.max(-1, Math.min(1, v[1]))) / RAD7, azimuth: (Math.atan2(v[0], -v[2]) / RAD7 + 360) % 360 });
+  function moonEcliptic(ms) {
+    const T = daysOf(ms) / 36525;
+    const L = 218.3164477 + 481267.88123421 * T, D = turn2(297.8501921 + 445267.1114034 * T), M = turn2(357.5291092 + 35999.0502909 * T), N = turn2(134.9633964 + 477198.8675055 * T), F = turn2(93.272095 + 483202.0175233 * T);
+    const longitude = L + 6.288774 * Math.sin(N) + 1.274027 * Math.sin(2 * D - N) + 0.658314 * Math.sin(2 * D) + 0.213618 * Math.sin(2 * N) - 0.185116 * Math.sin(M) - 0.114332 * Math.sin(2 * F) + 0.058793 * Math.sin(2 * D - 2 * N) + 0.057066 * Math.sin(2 * D - M - N) + 0.053322 * Math.sin(2 * D + N) + 0.045758 * Math.sin(2 * D - M) - 0.040923 * Math.sin(M - N) - 0.03472 * Math.sin(D) - 0.030383 * Math.sin(M + N);
+    const latitude = 5.128122 * Math.sin(F) + 0.280602 * Math.sin(N + F) + 0.277693 * Math.sin(N - F) + 0.173237 * Math.sin(2 * D - F) + 0.055413 * Math.sin(2 * D - N + F) + 0.046271 * Math.sin(2 * D - N - F) + 0.032573 * Math.sin(2 * D + F);
+    const km2 = 385000.56 - 20905.355 * Math.cos(N) - 3699.111 * Math.cos(2 * D - N) - 2955.968 * Math.cos(2 * D) - 569.925 * Math.cos(2 * N);
+    return { longitude: turn2(longitude), latitude: latitude * RAD7, distance: km2 / 6378.14 };
+  }
+  var obliquity = (ms) => (23.439291 - 0.0130042 * daysOf(ms) / 36525) * RAD7;
+  var sunLongitude = (ms) => {
+    const d = daysOf(ms), g = turn2(357.528 + 0.9856003 * d);
+    return turn2(280.46 + 0.9856474 * d + 1.915 * Math.sin(g) + 0.02 * Math.sin(2 * g));
+  };
+  function moonPlace(lat, lon, ms) {
+    const m = moonEcliptic(ms), e = obliquity(ms), cb = Math.cos(m.latitude), sb = Math.sin(m.latitude), cl = Math.cos(m.longitude), sl = Math.sin(m.longitude);
+    const equator = [cb * cl, Math.cos(e) * cb * sl - Math.sin(e) * sb, Math.sin(e) * cb * sl + Math.cos(e) * sb];
+    const v = apply(local(lat, lon, ms), equator);
+    v[0] *= m.distance;
+    v[1] = v[1] * m.distance - 1;
+    v[2] *= m.distance;
+    const far2 = Math.hypot(v[0], v[1], v[2]);
+    const elongation = Math.acos(Math.max(-1, Math.min(1, cb * Math.cos(m.longitude - sunLongitude(ms)))));
+    const phase = Math.atan2(Math.sin(elongation), m.distance / 23455 - Math.cos(elongation));
+    return { ...horizontal([v[0] / far2, v[1] / far2, v[2] / far2]), lit: (1 + Math.cos(phase)) / 2, phase, distance: far2 };
+  }
 
   // src/weather-visuals.js
   var unit4 = (v) => Math.max(0, Math.min(1, v));
@@ -2672,22 +2706,22 @@ The estimate is dead-reckoned from that report.`,
   function conditions(world2, { lat, lon }, t, cover, fixed = false) {
     const wx = world2.weather, hours = t / 3600;
     const seed = wx.noise_seed ?? world2.seed;
-    const local = fixed && cover != null ? densityFor(cover) : density(wx, lat, lon, hours);
+    const local2 = fixed && cover != null ? densityFor(cover) : density(wx, lat, lon, hours);
     cover ??= cloudFraction(wx, lat, lon, hours);
     const sun = sunLocal(lat, lon, Date.parse(world2.epoch) + t * 1e3);
     const daylight = daylightAt(sun.y);
     const wind = steeringWind(wx, lat);
     const phase = 2 * Math.PI * roll(seed, "gust") + lat * 0.7 + lon * 0.3;
     const gust = 0.075 * Math.sin(t * 0.33 + phase) + 0.11 * Math.sin(t * 0.093 - phase);
-    const rain = rainOf(local), convection = convectionOf(wx, local);
+    const rain = rainOf(local2), convection = convectionOf(wx, local2);
     wind.steady = wind.baseSpeed + rain * (4 + 10 * convection);
     wind.gust = gust;
     wind.speed = wind.baseSpeed * (1 + gust) + rain * (4 + 10 * convection);
-    const seaMist = (1 - smooth(6, 12, wind.speed)) * smooth(0.12, 0.55, local) * (1 - smooth(0.02, 0.32, sun.y)) * (0.5 + 0.5 * smooth(-0.22, 0.02, sun.y));
+    const seaMist = (1 - smooth(6, 12, wind.speed)) * smooth(0.12, 0.55, local2) * (1 - smooth(0.02, 0.32, sun.y)) * (0.5 + 0.5 * smooth(-0.22, 0.02, sun.y));
     const fog = Math.min(1, seaMist + 0.62 * rain + 0.13 * cover);
     const wetness = fixed ? rain : residualWater(wx, lat, lon, hours, rain);
     const deep = fixed ? () => convection : (la, lo) => convectionOf(wx, density(wx, la, lo, hours));
-    return { seed, sun, wind, cover, local, daylight, rain, wetness, convection, fog, ...lightning(seed, { lat, lon }, t, deep) };
+    return { seed, sun, wind, cover, local: local2, daylight, rain, wetness, convection, fog, ...lightning(seed, { lat, lon }, t, deep) };
   }
 
   // src/departure-heights.js
@@ -2753,7 +2787,7 @@ The estimate is dead-reckoned from that report.`,
   var KT = 1.9438;
   var AIR = /* @__PURE__ */ new Set(["transit", "station", "hold", "holding", "rtb"]);
   var unit5 = (v) => Math.max(0, Math.min(1, v));
-  var turn2 = (a) => (a % 360 + 540) % 360 - 180;
+  var turn3 = (a) => (a % 360 + 540) % 360 - 180;
   function pathOf(points) {
     const run = [0];
     for (let i = 1; i < points.length; i++) run.push(run[i - 1] + Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]));
@@ -2934,18 +2968,18 @@ The estimate is dead-reckoned from that report.`,
     const drawn = forecastOf(asset, record, off, t, pir, pirs), forecast = drawn && ruled ? { ...drawn, ruled } : drawn;
     const prior = forecast && plansOf(world2, forecast, asset)[0];
     if (!prior?.out) return null;
-    const out = prior.out, turn4 = Math.max(t, out.lift + FLIGHT.initialClimb);
+    const out = prior.out, turn5 = Math.max(t, out.lift + FLIGHT.initialClimb);
     let state, departure = out;
-    if (turn4 < out.join) {
-      const leg = out.branch && turn4 >= out.branch.turn ? out.branch : out;
-      const elapsed = turn4 - (leg.turn ?? out.lift), point = leg.path.pose(leg.fly.at(elapsed));
-      departure = { ...out, join: turn4, originalJoin: out.originalJoin ?? out.join };
+    if (turn5 < out.join) {
+      const leg = out.branch && turn5 >= out.branch.turn ? out.branch : out;
+      const elapsed = turn5 - (leg.turn ?? out.lift), point = leg.path.pose(leg.fly.at(elapsed));
+      departure = { ...out, join: turn5, originalJoin: out.originalJoin ?? out.join };
       state = {
         at: [point.x, point.z],
         way: point.way,
         speed: leg.fly.speed(elapsed),
-        alt: leg.height(turn4),
-        rate: (leg.height(turn4 + 1) - leg.height(turn4 - 1)) / 2
+        alt: leg.height(turn5),
+        rate: (leg.height(turn5 + 1) - leg.height(turn5 - 1)) / 2
       };
     } else {
       const route2 = forecast.aircraft.get(asset.id).route;
@@ -2965,8 +2999,8 @@ The estimate is dead-reckoned from that report.`,
     const path2 = approachPath(field, prior.dir, air, state);
     const v = FLIGHT.fastest * asset.speed_kmh / 3.6;
     const minimum = (path2.length - state.speed * 15 - air.over * 75) / v + 90;
-    const earliest = turn4 + Math.max(FLIGHT.leaveFrom, minimum, (state.alt - field.surface) / air.sink + 90);
-    return { earliest, out: departure, leave: { t: turn4, r: state, path: path2 }, asked: { t, pir, pirs } };
+    const earliest = turn5 + Math.max(FLIGHT.leaveFrom, minimum, (state.alt - field.surface) / air.sink + 90);
+    return { earliest, out: departure, leave: { t: turn5, r: state, path: path2 }, asked: { t, pir, pirs } };
   }
   var laid = /* @__PURE__ */ new WeakMap();
   function plansOf(world2, sim, asset) {
@@ -3076,20 +3110,20 @@ The estimate is dead-reckoned from that report.`,
           const forecast = forecastOf(asset, record, sortie.off, change.t, target);
           if (forecast && sim.ruled) forecast.ruled = true;
           const prior = forecast && plansOf(world2, forecast, asset)[0]?.out;
-          const turn4 = Math.max(change.t, lift + FLIGHT.initialClimb);
+          const turn5 = Math.max(change.t, lift + FLIGHT.initialClimb);
           if (prior && change.t >= prior.join && change.t - prior.join <= 2) plan2.out = prior;
-          if (prior && turn4 < prior.join) {
-            const point = prior.path.pose(prior.fly.at(turn4 - lift));
-            const speed = prior.fly.speed(turn4 - lift), alt = prior.height(turn4);
-            const rate2 = (prior.height(turn4 + 1) - prior.height(turn4 - 1)) / 2;
-            const limit = Math.min(leave?.t ?? end, turn4 + FLIGHT.joinBy);
-            for (let t = turn4 + FLIGHT.joinFrom; t <= limit; t += FLIGHT.step) {
-              const r = ruled(t), duration = t - turn4;
+          if (prior && turn5 < prior.join) {
+            const point = prior.path.pose(prior.fly.at(turn5 - lift));
+            const speed = prior.fly.speed(turn5 - lift), alt = prior.height(turn5);
+            const rate2 = (prior.height(turn5 + 1) - prior.height(turn5 - 1)) / 2;
+            const limit = Math.min(leave?.t ?? end, turn5 + FLIGHT.joinBy);
+            for (let t = turn5 + FLIGHT.joinFrom; t <= limit; t += FLIGHT.step) {
+              const r = ruled(t), duration = t - turn5;
               const path2 = pathOf(turnOnto([point.x, point.z], point.way, r.at, r.way ?? point.way, air.turn));
               const fly = flown(path2.length, duration, speed, v, 30, 30);
               if (fly.steady < air.over || fly.steady > FLIGHT.fastest * v) continue;
-              const height = (when) => hermite((when - turn4) / duration, alt, r.alt, rate2 * duration, r.rate * duration);
-              plan2.out = { ...prior, join: t, originalJoin: prior.join, branch: { turn: turn4, path: path2, fly, height } };
+              const height = (when) => hermite((when - turn5) / duration, alt, r.alt, rate2 * duration, r.rate * duration);
+              plan2.out = { ...prior, join: t, originalJoin: prior.join, branch: { turn: turn5, path: path2, fly, height } };
               break;
             }
           }
@@ -3336,12 +3370,29 @@ The estimate is dead-reckoned from that report.`,
       if (b < h.taxiTime) {
         const d = b <= cruise ? FLIGHT.taxi * b : rest - 0.5 * FLIGHT.taxiPush * left * left;
         const p = fieldPose(field, h.back, h.runOut + d, facing);
-        const heading = runwayWay + turn2(p.heading - runwayWay) * hermite(2 * d / HEADING_SPAN, 0, 1, 0, 0);
+        const heading = runwayWay + turn3(p.heading - runwayWay) * hermite(2 * d / HEADING_SPAN, 0, 1, 0, 0);
         return { ...tag, ...onField(field, base, "taxi-in", "Taxiing in to parking", p.u, p.v, heading, b <= cruise ? FLIGHT.taxi : FLIGHT.taxiPush * left), runway: rn };
       }
       return { ...tag, ...onField(field, base, "shutdown", "Shutting down", stand.u, stand.v, facing, 0), state: "start" };
     }
     return AIR.has(row.phase) ? asRules("enroute") : parked();
+  }
+  function drawnRoute(world2, sim, asset) {
+    const record = sim.aircraft.get(asset.id), plans = record ? plansOf(world2, sim, asset) : [];
+    if (!plans.some((p) => p.out || p.home) && !(plans.ground || []).some((m) => m.path)) return record?.route || [];
+    const spans = [];
+    for (const p of plans) {
+      if (p.out) spans.push([Math.max(0, p.out.from), p.out.abandoned ? p.out.abandoned.until : p.out.join]);
+      if (p.home) spans.push([p.home.leave, Math.min(world2.duration, p.home.until)]);
+    }
+    for (const m of plans.ground || []) if (m.path) spans.push([Math.max(0, m.t0), Math.min(world2.duration, m.t1)]);
+    const inSpan = (t) => spans.some(([a, b]) => t > a - 1e-6 && t < b + 1e-6), out = record.route.filter((p) => !inSpan(p.t)).map((p) => ({ ...p }));
+    for (const [a, b] of spans) for (let t = a; ; t += 5) {
+      const at = Math.min(t, b), f = flightAt(world2, sim, asset, at);
+      out.push({ t: at, lat: f.lat, lon: f.lon, alt: f.ground ? 0 : f.alt });
+      if (at >= b) break;
+    }
+    return out.sort((p, q) => p.t - q.t);
   }
   function blueNear(world2, sim, t, bases, withinKm = 40) {
     const out = [];
@@ -5859,11 +5910,17 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
           if (o.blocked || same) return base;
           const summary2 = planSummary(q, o, false);
           const seek = o.search;
+          const sensor = (mode, result) => MODE_TEXT[mode] + " · " + (result.ok ? result.gsd.toFixed(2) + " m per pixel · " + TIER_TEXT[result.tier] + " resolution · " + fit(q, mode, result.tier, result.dark).text : result.why || "Outside sensor range");
+          const alerts = [], warnings = [];
+          if (o.risk.warned) alerts.push("OPFOR reconnaissance at " + a.home + " alerted local defences.");
+          if (o.risk.alerts) alerts.push("Defences on alert after " + o.risk.alerts + " earlier detection" + (o.risk.alerts === 1 ? "" : "s") + ".");
+          if (o.severe) warnings.push("Severe convection forecast on arrival.");
+          if (o.denied) warnings.push("Aircraft will be turned away over " + w.sectors[q.sector].name + " until " + dtg(o.deniedUntil) + ".");
           return {
             ...base,
             ...summary2,
-            search: seek ? "Estimate within " + Math.round(seek.radiusKm) + " km · sensor reaches " + Math.round(seek.reachKm) + " km. " + (seek.crew ? "Crew search with " + seek.crew.words + " · " + Math.round(seek.crew.sweepKm) + " km sweep." : "Crew searches once a sensor can see.") : "",
-            alert: o.risk.warned ? "OPFOR reconnaissance at " + a.home + " alerted local defences." : o.risk.alerts ? "Defences on alert after " + o.risk.alerts + " earlier detection" + (o.risk.alerts === 1 ? "" : "s") + "." : "",
+            search: seek ? "Estimate within " + Math.round(seek.radiusKm) + " km · sensor reaches " + Math.round(seek.reachKm) + " km" + (seek.widestKm > seek.reachKm + 0.5 ? ", " + seek.widestMode + " " + Math.round(seek.widestKm) + " km" : "") + ". " + (seek.crew ? "Crew search with " + seek.crew.words + " · " + Math.round(seek.crew.sweepKm) + " km sweep." : "Crew searches once a sensor can see.") : "",
+            alert: alerts.join(" "),
             arrival: dtg(o.eta),
             distance: Math.round(o.distanceKm) + " km",
             mode: o.look.mode,
@@ -5873,12 +5930,12 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
             risk: pct(o.risk.p) + " over 6 h",
             why: o.risk.why,
             runway: o.queue ? "Runway " + o.queue.runway + (o.queue.queueFor ? " · behind " + o.queue.queueFor : "") + " · release " + dtg(o.queue.launchAt) + " (+" + Math.ceil((o.queue.launchAt - t) / 60) + " min)" : "",
-            warning: o.denied ? "Airspace closed until " + dtg(o.deniedUntil) : o.severe ? "Severe convection forecast on arrival." : "",
+            warning: warnings.join(" "),
             height: o.height?.climbing ? "Arrives while climbing at " + o.height.km.toFixed(1) + " km. Reaches " + o.height.cruiseKm.toFixed(1) + " km by " + dtg(o.height.cruiseAt) + ". Resolution uses arrival altitude." : "",
             cloud: o.cloud ? "Clear line of sight at " + Math.round(o.look.elevation) + "° elevation · " + pct(o.cloud.first) + " on arrival" + ((!o.fuel || o.fuel.seconds >= 14400) && o.eta + 14400 <= q.deadline ? " · " + pct(o.cloud.fourHours) + " for a clear look within 4 h" : "") : "",
             consequences: o.risk.p ? pct(o.risk.killShare) + " chance of loss if hit." : "",
-            other: o.others.map((x) => MODE_TEXT[x.mode] + " · " + (x.look.ok ? x.look.gsd.toFixed(2) + " m" : x.look.why || "Outside sensor range")).join("   "),
-            fuelLimit: o.fuel ? o.fuel.hours + " h endurance · depart orbit by " + dtg(o.fuel.leave) + " for " + a.home : ""
+            limits: [sensor(o.look.mode, o.look), ...o.others.map((x) => sensor(x.mode, x.look))],
+            fuelLimit: o.fuel ? o.fuel.hours + " h endurance · up to " + hm(o.fuel.seconds) + " on station · depart orbit by " + dtg(o.fuel.leave) + " for " + a.home + "." : ""
           };
         });
         return [{ ...a, pir: q.id, request: q.title, question: q.question, priority: q.priority, due: dtg(q.deadline), options }];
@@ -6475,8 +6532,8 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     if (!onChannel(f, bases)) return [];
     const runway = fieldOf(base)?.runways[0];
     const visitors2 = (sight2.view?.traffic || []).filter((a) => a.base === base);
-    const local = (sight2.view?.blue || []).filter((a) => a.id !== f.id && a.base === base && onChannel(a, bases));
-    const aircraft = [f, ...local, ...visitors2];
+    const local2 = (sight2.view?.blue || []).filter((a) => a.id !== f.id && a.base === base && onChannel(a, bases));
+    const aircraft = [f, ...local2, ...visitors2];
     const onRunway = (a) => ["lineup", "roll", "rollout"].includes(a.phase) || runway && a.ground && a.phase.startsWith("taxi") && Math.abs(a.v - runway.v) <= runway.width / 2 + 15;
     const calls = [];
     for (const a of aircraft) {
@@ -6713,7 +6770,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     if (!alert) original.push([(field.throats[0] + field.throats.at(-1)) / 2 - runway.a, lane]);
     const points = (alert ? alertLanes : lanes)[field.id][low ? 0 : 1];
     const native = taxiPath2([end, ...points]);
-    const result = { native, length: taxiPath2(original).length };
+    const result = { native, entry: end[0] + runway.a, length: taxiPath2(original).length };
     routes.set(key, result);
     return result;
   }
@@ -6722,8 +6779,32 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     const { native, length } = route(field, low, arriving, a.id.startsWith("RESPONSE-"));
     const seconds = arriving ? t - a.movement.exit : a.movement.roll - 2 - t;
     const d = a.phase === "parked" ? length : a.speed < 11 && (arriving || seconds > 12) ? length - 6 * a.speed ** 2 / 11 : arriving ? 11 * seconds : seconds < 12 ? 11 * seconds ** 2 / 24 : 11 * (seconds - 6);
-    const pose3 = native.pose(native.length * Math.min(1, Math.max(0, d / length)), 12);
-    return { x: pose3.x, y: pose3.z, yaw: pose3.way * 180 / Math.PI + (arriving ? 0 : 180) };
+    const distance2 = native.length * Math.min(1, Math.max(0, d / length));
+    const pose3 = native.pose(distance2, 12);
+    return {
+      x: pose3.x,
+      y: pose3.z,
+      yaw: pose3.way * 180 / Math.PI + (arriving ? 0 : 180),
+      wheelTravel: (arriving ? -1 : 1) * (native.length - distance2)
+    };
+  }
+  function runwayPose(field, a, t) {
+    const runway = field.runways[0], first2 = a.runway === runway.low, dir = first2 ? 1 : -1;
+    const inbound = a.movement.down != null;
+    const { native, entry } = route(field, first2 !== inbound, inbound, a.id.startsWith("RESPONSE-"));
+    const touch = (first2 ? runway.a : runway.b) + dir * AIM_POINT;
+    let travel2 = dir * ((a.phase === "final" ? touch : a.u) - entry);
+    if (a.phase === "climb") {
+      const elapsed = t - a.movement.lift, brake = Math.min(3, elapsed);
+      const liftSpeed = a.speed / (1 + 0.85 * Math.min(1, elapsed / 50));
+      travel2 = liftSpeed * ((a.movement.lift - a.movement.roll) / 2 + brake * (1 - brake / 6));
+    }
+    return {
+      x: a.u - runway.a,
+      y: a.v - runway.v,
+      yaw: a.heading - field.bearing,
+      wheelTravel: travel2 + (inbound ? -native.length : native.length)
+    };
   }
   function lightOffset(id) {
     let value = 0;
@@ -6733,10 +6814,9 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
   function visitors(world2, sim, t, base) {
     const field = fieldOf(base);
     if (!field || !lanes[field.id]) return [];
-    const runway = field.runways[0];
     return trafficAt(world2, sim, t, field.id).map((a) => {
       const { id, type, pitch, bank, gear, phase, agl, speed } = a;
-      const pose3 = ["taxi", "taxi-in", "parked"].includes(phase) ? ground(field, a, t) : { x: a.u - runway.a, y: a.v - runway.v, yaw: a.heading - field.bearing };
+      const pose3 = ["taxi", "taxi-in", "parked"].includes(phase) ? ground(field, a, t) : runwayPose(field, a, t);
       return { id, type, phase, ...pose3, pitch, bank, gear, agl, speed, offset: lightOffset(id) };
     });
   }
@@ -6862,12 +6942,22 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       const overlaps = (a) => Math.abs(a.agl - agl) < 10 && Math.hypot(a.x - pos.x, a.y - pos.y) < radius[type] + radius[a.type] + 2;
       if (visitors2.some(overlaps) || rows.some(overlaps)) continue;
       const running = !f.ground || !["parked", "shutdown", "lost"].includes(phase);
-      rows.push({ id, type, phase, ...pos, agl, gear, pitch, bank, running, offset: lightOffset(id) });
+      const support = f.ground ? f.state || "" : "";
+      rows.push({ id, type, phase, ...pos, agl, gear, pitch, bank, running, offset: lightOffset(id), support });
     }
     return rows;
   }
 
   // orders.js
+  function orderReceipt(game2, { order: order2, rtb }) {
+    const { asset, pir, t } = order2;
+    const name = findCollector(game2.world, asset)?.name || asset;
+    if (rtb) return name + " · " + pir + " out of range · returning for fuel";
+    const slot = aircraftAt(game2.sim, asset, Math.ceil(t / STEP) * STEP);
+    const at = aircraftAt(game2.sim, asset, t + STEP + 1);
+    const wait = slot?.phase === "queued" ? " · runway " + slot.runway + " at " + dtg(slot.launchAt) : "";
+    return name + " tasked to " + pir + wait + (at?.eta ? " · on station " + dtg(at.eta) : "");
+  }
   function assignment(game2, id, t, at = aircraftAt(game2.sim, id, t)) {
     if (!at || at.lost) return null;
     const tick = Math.floor(t / STEP) * STEP;
@@ -6998,8 +7088,8 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     if (!before) return after ? bearing(b, c) : 0;
     const start2 = bearing(a, b);
     if (!after) return start2;
-    const turn4 = (bearing(b, c) - start2 + 540) % 360 - 180;
-    return (start2 + Math.max(0, Math.min(1, leg - i)) * turn4 + 360) % 360;
+    const turn5 = (bearing(b, c) - start2 + 540) % 360 - 180;
+    return (start2 + Math.max(0, Math.min(1, leg - i)) * turn5 + 360) % 360;
   }
   function aircraftAim(world2, sim, asset, t, selected = null, targets = null) {
     const at = aircraftAt(sim, asset.id, t);
@@ -7243,7 +7333,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     if (!["hold", "parked"].includes(point.phase) || !poses.length) return;
     const base = source2.home.id, move = flightAt(world2, sim, source2, t)?.movement;
     const untilTaxi = (move?.release ?? move?.taxi ?? Infinity) - t;
-    const turn4 = ease(untilTaxi / 12), pullback = ease((untilTaxi - 12) / 6);
+    const turn5 = ease(untilTaxi / 12), pullback = ease((untilTaxi - 12) / 6);
     const traffic = trafficAt(world2, sim, t, base).sort((a, b) => start(b) - start(a));
     const wide = FREE.ahead, level = -1.2;
     let pan = 0, pitch = level, fov = wide, following = 0, next;
@@ -7283,16 +7373,103 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       if (weight >= following) next = a;
       following = Math.max(following, weight);
     }
-    if (!following || !turn4) return;
-    const gain = following * turn4;
+    if (!following || !turn5) return;
+    const gain = following * turn5;
     return {
-      pan: signed(pan) * turn4,
-      pitch: level + (pitch - level) * turn4 - 0.8 * (1 - gain),
-      fov: Math.min(LIMITS.wide, wide + (fov - wide) * turn4) + (67 - wide) * (1 - gain)
+      pan: signed(pan) * turn5,
+      pitch: level + (pitch - level) * turn5 - 0.8 * (1 - gain),
+      fov: Math.min(LIMITS.wide, wide + (fov - wide) * turn5) + (67 - wide) * (1 - gain)
     };
   }
 
   // picture.js
+  var chartRoutes = /* @__PURE__ */ new WeakMap();
+  function aircraftHistory(world2, sim, fleet, t) {
+    const tracks = {};
+    for (const a of fleet) {
+      if (!aircraftAt(sim, a.id, t)?.airborne) continue;
+      const record = sim.aircraft.get(a.id);
+      let route2 = chartRoutes.get(record);
+      if (!route2) {
+        route2 = drawnRoute(world2, sim, a).map(({ t: t2, lat, lon, alt }) => ({ t: t2, lat, lon, alt }));
+        chartRoutes.set(record, route2);
+      }
+      const tail = tracks[a.id] = [];
+      for (let i = Math.min(96, Math.ceil(t / 37.5)); i > 0; --i) {
+        const p = positionAt(route2, Math.max(0, t - 3600 * i / 96));
+        tail.push([p.lat, p.lon, Math.max(1.5, p.alt || 0)]);
+      }
+    }
+    return tracks;
+  }
+  function estimateLayer(game2, p, t) {
+    const { datum, report, course: course3, kn, farthestKm, lat, lon } = p.aim(t);
+    const point = ({ lat: lat2, lon: lon2 }) => [lat2, lon2];
+    const path2 = [point(datum), [lat, lon], ...[1800, 3600, 5400, 7200].map((offset) => point(deadReckon(datum, course3, kn, Math.min(game2.world.duration, t + offset))))];
+    const kind = report.kind === "reckoned" ? "RECKONED FROM" : report.kind === "sighting" ? "LAST SIGHTING" : "LAST REPORT";
+    const way2 = report.kn < STOPPED_KN ? "no way on" : String(report.course).padStart(3, "0") + "° " + report.kn + " kt";
+    const marks = [{
+      kind: "report",
+      lat: report.lat,
+      lon: report.lon,
+      label: p.id + " " + kind + " " + dtgOf(report.t).slice(3),
+      sub: way2,
+      ringKm: datum.kind === "report" ? Math.round(farthestKm) : 0
+    }];
+    for (const f of fixesOn(game2, p.id, t).slice(-6))
+      marks.push({
+        kind: "fix",
+        lat: f.lat,
+        lon: f.lon,
+        label: p.id + " FIX " + hhmm(f.at),
+        sub: "",
+        ringKm: datum.id === f.id ? Math.round(farthestKm) : 0
+      });
+    return { path: path2, marks };
+  }
+  function crewSites(sim, fleet, moving, t) {
+    const sites = {};
+    const point = ({ lat, lon }) => [lat, lon];
+    for (const a of fleet) {
+      const at = aircraftAt(sim, a.id, t);
+      if (at?.phase !== "station" || !moving[at.pir]) continue;
+      const report = holdAt(sim, a.id, t)?.report;
+      if (report) (sites[at.pir] ??= []).push({
+        id: "contact-" + a.id,
+        kind: "contact",
+        lat: report.lat,
+        lon: report.lon,
+        label: at.pir + " CONTACT " + hhmm(report.at),
+        sub: "held by " + a.name + (report.mode ? " · " + report.mode : "")
+      });
+      if (!["search", "examine", "waiting"].includes(crewAt(sim, a.id, t)?.state)) continue;
+      const s = searchAt(sim, a.id, t);
+      if (!s?.active || s.pir !== at.pir) continue;
+      const here = s.sensor && at.profile === "close" ? point(at) : null;
+      const start2 = here || point(s.done ? s.ground[s.done - 1] : s.origin);
+      const legs = sites[at.pir] ??= [];
+      legs.push({
+        id: "search-" + a.id,
+        kind: "search",
+        lat: s.origin.lat,
+        lon: s.origin.lon,
+        label: a.name + " SEARCH",
+        sub: s.kind + " · leg " + Math.min(s.done + 1, s.points.length) + " · sweep " + Math.round(s.sweepKm) + " km",
+        path: [start2, ...s.ground.slice(s.done, s.done + 12).map(point)]
+      });
+      if (s.done) legs.push({
+        id: "flown-" + a.id,
+        kind: "search",
+        lat: s.ground[0].lat,
+        lon: s.ground[0].lon,
+        label: "",
+        sub: "",
+        solid: true,
+        path: [point(s.origin), ...s.ground.slice(0, s.done).map(point), ...here ? [here] : []]
+      });
+    }
+    return sites;
+  }
   function picture(world2, game2, t, details) {
     const sim = game2.sim, fx = effectsAt(sim, t);
     const sites = [];
@@ -7337,8 +7514,9 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       Object.entries(a.profiles || {}).map(([id, p]) => [id, reachOf(p)])
     )]));
     const paths = world2.satellites.filter(isSatellite).map((a) => {
-      const tail = [], start2 = Math.max(0, Math.floor(t / 60) * 60 - 900), end = Math.min(world2.duration, t + 3600);
-      for (let u = start2; u <= end; u += 30) {
+      const minute = Math.floor(t / 60) * 60;
+      const tail = [], start2 = Math.max(0, minute - 2820), end = Math.min(world2.duration, minute + 2880);
+      for (let u = start2; u <= end; u += 60) {
         const { lat, lon, alt: alt2 } = positionAt(a.route, u);
         tail.push({ lat, lon, alt: alt2, t: u });
       }
@@ -7347,8 +7525,10 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       const radius2 = 6371.0088 * (Math.acos(6371.0088 * Math.cos(el) / (6371.0088 + alt)) - el);
       return { id: a.id, tail, radius: radius2 };
     });
-    const available = {};
+    const available = {}, moving = {};
     for (const p of targetsAt(sim, t)) {
+      if (p.aim && t < p.deadline + 3600 && (t < p.deadline || requirementState(world2, game2, p.of || p.id, t).status === "open"))
+        moving[p.id] = estimateLayer(game2, p, t);
       available[p.id] = collectors(world2).filter((a) => availableLook(world2, sim, a, p, t)).map((a) => a.name).join(", ");
     }
     const risks = [];
@@ -7365,7 +7545,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
         risks.push({ id: p.id, name: p.title, levels });
       }
     }
-    return { sites, paths, reach, available, weather, hour, pattern: world2.meta.weather_pattern, next: nextBriefHour(world2, t), risks, cell: world2.comms.geo?.cell };
+    return { sites, paths, airTrails: aircraftHistory(world2, sim, fleet, t), reach, available, moving, crewSites: crewSites(sim, fleet, moving, t), weather, hour, pattern: world2.meta.weather_pattern, next: nextBriefHour(world2, t), risks, cell: world2.comms.geo?.cell };
   }
 
   // src/reporting.js
@@ -8193,9 +8373,9 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     const bestHeld = all.best && !cited.includes(all.best.shot) && levelRank(all.level) > levelRank(ev.level);
     if (bestHeld) notes.push(`A sharper image was held and not cited (${all.best.shot.id}).`);
     if (useful < 1 && cited.length) notes.push("An image was cited that shows nothing of the activity.");
-    const apply = applicableLimits(pir, cited, report.t), stated = new Set(report.limits || []);
+    const apply2 = applicableLimits(pir, cited, report.t), stated = new Set(report.limits || []);
     if (ev.deceived && !stated.has("ccd")) notes.push("Camouflage, concealment and deception was over the target and was not called out.");
-    const union = /* @__PURE__ */ new Set([...apply, ...stated]), hits = [...apply].filter((x) => stated.has(x)).length;
+    const union = /* @__PURE__ */ new Set([...apply2, ...stated]), hits = [...apply2].filter((x) => stated.has(x)).length;
     const distinction = union.size ? hits / union.size : 1;
     return { report, ev, accuracy: 0.7 * reading + 0.3 * exploitation, uncertainty: 0.5 * word + 0.5 * action2, sourcing: useful * (bestHeld ? 0.7 : 1), distinction, notes };
   }
@@ -8380,6 +8560,31 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
   function stagesOf(world2, sim) {
     const at = redStages(world2), edges = [0, at.blind, at.deny, world2.duration];
     return world2.doctrine.stages.slice(0, 3).map((st, i) => ({ ...st, from: edges[i], until: edges[i + 1], orders: sim.red.filter((r) => r.stage === st.key) }));
+  }
+  function redOrders(world2, game2, t) {
+    if (t !== world2.duration) throw new Error("The watch is still running.");
+    const { role, objective } = world2.doctrine.commander;
+    return {
+      role,
+      objective,
+      reviews: game2.sim.reviews,
+      capacity: world2.meta.red_capacity,
+      stages: stagesOf(world2, game2.sim).map(({ name, intent, from: from2, until, orders }) => ({
+        name,
+        intent,
+        from: dtg(from2),
+        until: dtg(until),
+        count: orders.length,
+        estimate: orders.length ? orders[0].estimate.lines.join(" ") : "",
+        moves: orders.flatMap((order2) => order2.moves.map(({ label, target, rationale, effect }) => ({
+          issued: dtg(order2.t),
+          label,
+          target: String(target),
+          rationale,
+          effect
+        })))
+      }))
+    };
   }
   var esc = (s) => String(s ?? "").replaceAll("\0", "�").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   var STATE = { STRONG: "Strong: identified at the level asked", MODERATE: "Moderate: identified, below the level asked", WEAK: "Weak: detected, not identified", NONE: "None" };
@@ -8942,13 +9147,13 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     if (a.phase === "landing") return { pitch: flare * (1 - smooth4(t - touch, 0, 4)), bank: 0, gear: 1 };
     const second = Math.floor(t), fraction = t - second;
     let prev = sortiePose(sortie, wing, second - 6, spot);
-    let rise = 0, distance2 = 0, turn4 = 0, weight = 0;
+    let rise = 0, distance2 = 0, turn5 = 0, weight = 0;
     for (let i = -5; i <= 7; i++) {
       const next = sortiePose(sortie, wing, second + i, spot);
       const delta = (next.heading - prev.heading) * RAD14;
       const offset = Math.abs(i - 0.5 - fraction);
       const w = Math.max(0, 1 - (offset / 6) ** 2) ** 3;
-      turn4 += w * Math.atan2(Math.sin(delta), Math.cos(delta));
+      turn5 += w * Math.atan2(Math.sin(delta), Math.cos(delta));
       weight += w;
       const duration = Math.min(1, 6.5 - offset);
       rise += duration * (next.y - prev.y);
@@ -8956,7 +9161,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       prev = next;
     }
     const limit = (jet ? 35 : 25) * RAD14;
-    const bank = Math.max(-limit, Math.min(limit, Math.atan(distance2 / 12 * (turn4 / weight) / 9.81))) * smooth4(a.y, 20, 100);
+    const bank = Math.max(-limit, Math.min(limit, Math.atan(distance2 / 12 * (turn5 / weight) / 9.81))) * smooth4(a.y, 20, 100);
     const slope = Math.atan2(rise, distance2);
     const pitch = Math.min((jet ? 13 : 8) * RAD14, slope + 2 * RAD14);
     if (t < (lift + touch) / 2) {
@@ -9044,8 +9249,8 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
         const a = along2(distance2 - look), b = along2(distance2 + look);
         let heading = (Math.atan2(b.x - a.x, a.z - b.z) / deg + 360) % 360;
         if (large) heading = lying + ((heading - lying + 540) % 360 - 180) * smooth5((distance2 - 32) / 150);
-        const turn4 = (first2.course - heading + 540) % 360 - 180;
-        heading = (heading + turn4 * smooth5(1 - (length - distance2) / 45) + 360) % 360;
+        const turn5 = (first2.course - heading + 540) % 360 - 180;
+        heading = (heading + turn5 * smooth5(1 - (length - distance2) / 45) + 360) % 360;
         return { x, z, heading, kn: speed / knot };
       } };
     });
@@ -9076,12 +9281,12 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
 
   // scenes.js
   var rad = Math.PI / 180;
-  function turn3(degrees2, x, z) {
+  function turn4(degrees2, x, z) {
     const c = Math.cos(degrees2 * rad), s = Math.sin(degrees2 * rad);
     return [x * c - z * s, x * s + z * c];
   }
   function reef([x, z], station = false) {
-    const [u, v] = turn3(REAL_BEARING + 90, x, z + 40);
+    const [u, v] = turn4(REAL_BEARING + 90, x, z + 40);
     return [u - (station ? 548 : 0), v - 40 + (station ? 1668 : 0)];
   }
   function apronYaw(a, [u, v], parked) {
@@ -9126,8 +9331,8 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     function company(drawn, rows, area) {
       const angle = moving ? (p.axis ?? drawn) - drawn : 0;
       const kn = moving ? trackState(p.track, t).kn : 0;
-      for (const [kind, x, z, finish] of rows) object(kind, ...turn3(angle, x, z), heading ?? drawn, { kn, ...finish });
-      anchor(...turn3(angle, area[0], area[1]), area[2]);
+      for (const [kind, x, z, finish] of rows) object(kind, ...turn4(angle, x, z), heading ?? drawn, { kn, ...finish });
+      anchor(...turn4(angle, area[0], area[1]), area[2]);
     }
     switch (p.key) {
       case "COMBATANTS":
@@ -9208,8 +9413,8 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
           anchor(-640, -200, 700);
         } else if (benign) {
           const angle = (heading ?? 51) - 51;
-          for (let i = 0; i < 10; i++) object("pen", ...turn3(angle, (p.of ? -432 : -620) + i * 96, (p.of ? 351 : 330) - i * 78), 51 + angle);
-          for (const [x, z] of p.of ? [[588, -449], [658, -379]] : [[400, -470], [470, -400]]) object("workboat", ...turn3(angle, x, z), 52 + angle);
+          for (let i = 0; i < 10; i++) object("pen", ...turn4(angle, (p.of ? -432 : -620) + i * 96, (p.of ? 351 : 330) - i * 78), 51 + angle);
+          for (const [x, z] of p.of ? [[588, -449], [658, -379]] : [[400, -470], [470, -400]]) object("workboat", ...turn4(angle, x, z), 52 + angle);
           anchor(p.of ? 0 : -180, p.of ? 0 : -20, 640);
         } else if (p.of) company(90, [["workboat", 40, -125], ["workboat", -40, 125]], [0, 0, 560]);
         else {
@@ -9332,6 +9537,32 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     return result;
   }
 
+  // camera-smoke.js
+  function screenPositions(rows, pir, dx, dz) {
+    if (pir.of) return;
+    const add = (x, z, r, n) => rows.push({ x: x + dx, z: z + dz, r, n });
+    switch (pir.key) {
+      case "AMPHIB": {
+        const site = eastSite(STANDS.AMPHIB.point);
+        add(...site.point(BERTHS[2], QUAY + 140, "berth3"), 300, 14);
+        add(...site.point(BERTHS[0], QUAY + 60, "berth1"), 220, 9);
+        break;
+      }
+      case "SORTIE":
+        add(0, -600, 520, 16);
+        add(0, 80, 420, 12);
+        break;
+      case "SUBS":
+        add(...westSite(STANDS.SUBS.point).point(-430, 420, "point"), 190, 8);
+        break;
+      case "DREDGE":
+        add(-330, 20, 560, 24);
+        add(520, 190, 380, 14);
+        add(60, 240, 420, 14);
+        break;
+    }
+  }
+
   // camera.js
   function dimensions(req) {
     return { width: req.width > 0 ? req.width : 1920, height: req.height > 0 ? req.height : 1080 };
@@ -9411,14 +9642,19 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     }
     return { base, view };
   }
-  function scene(world2, view, p, t, ref, sim, regional = false) {
+  function scene(world2, view, p, t, ref, sim, regional = false, renderScreens = false) {
     const truth = truthAt(world2, p, t), { x: dx, z: dz } = toLocal(ref, truth);
     const { x: panX, z: panZ } = toLocal(ref, view.at);
     const [originX, originZ] = SUBJECT[p.key] || [0, 0];
-    const { objects } = regional ? { objects: [] } : layout(world2, p, t, !!view.ccd);
+    const concealed = view.free ? !!view.scenes?.find((s) => s.pir.id === p.id)?.ccd : !!view.ccd;
+    const { objects } = regional ? { objects: [] } : layout(world2, p, t, concealed);
+    const smoke = renderScreens && !regional && (view.mode === "EO" || view.mode === "IR") ? [] : null;
+    if (smoke && concealed)
+      screenPositions(smoke, p, dx, dz);
     const neighbors = withParts(world2, world2.pirs).filter((n) => n.id !== p.id && afloat(world2, n, t) && km(truthAt(world2, n, t), view.at) <= 70).map((n) => {
       const { x, z } = toLocal(ref, truthAt(world2, n, t));
       const ccd = !!view.scenes?.find((s) => s.pir.id === n.id)?.ccd;
+      if (smoke && ccd) screenPositions(smoke, n, x, z);
       return {
         pir: n.id,
         scene: n.key,
@@ -9463,6 +9699,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       originZ,
       neighbors,
       ref: { lat: ref.lat, lon: ref.lon },
+      ...smoke?.length ? { smoke } : {},
       moving: !!p.aim,
       part: p.of ? "moving" : p.parts ? "fixed" : null,
       extent: p.extent_m,
@@ -9524,14 +9761,14 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       pan: s.steer,
       eye,
       orbitalPreview,
-      ...idle ? { pir: null, scene: "GROUND_TRACK", extent: AIM.idle[s.kind], deck: deckUniforms(game2.world, view, t) } : frame ? scene(game2.world, display, frame, t, ref, game2.sim, orbitalPreview?.regional) : {}
+      ...idle ? { pir: null, scene: "GROUND_TRACK", extent: AIM.idle[s.kind], deck: deckUniforms(game2.world, view, t) } : frame ? scene(game2.world, display, frame, t, ref, game2.sim, orbitalPreview?.regional, req.renderScreens) : {}
     };
   }
-  function replayShot(game2, shot) {
+  function replayShot(game2, shot, renderScreens = false) {
     const view = viewOfShot(game2.world, game2.sim, shot), p = game2.sim.pirs.find((p2) => p2.id === shot.pir);
     return {
       ...shot,
-      ...scene(game2.world, view, p, shot.t, refOf(p, shot), game2.sim),
+      ...scene(game2.world, { ...view, ccd: shot.fx?.ccd }, p, shot.t, refOf(p, shot), game2.sim, false, renderScreens),
       field: fieldOf2(shot.extent, shot.crop),
       lat: view.at.lat,
       lon: view.at.lon,
@@ -9994,6 +10231,13 @@ ${target.title}. Best GSD at maximum elevation.`,
     const events = game.sim.events, end = Math.max(0, eventIndex(events, t) - offset);
     return events.slice(Math.max(0, end - limit), end).reverse().map((e) => ({ ...full ? e : pick(e, "id t kind side severity title asset pir contact reportBy request"), text: e.detail || "" }));
   }
+  function fieldAircraft(view, sim, t, selected, point, follow) {
+    view.visitors = visitors(world, sim, t, selected.home.id);
+    view.blue = fieldBlue(world, sim, t, selected, view.visitors);
+    if (follow) view.trafficFollow = followTraffic(world, sim, t, selected, point, view.visitors);
+    view.redAir = fieldFlyby(sim, t, selected, point);
+    return view;
+  }
   function lensFor(req, t, p, selected, aircraft) {
     const sim = game.sim;
     const view = selected ? camera2(game, selected, p, t, req) : null;
@@ -10006,15 +10250,19 @@ ${target.title}. Best GSD at maximum elevation.`,
       if (view.ok && !view.free && view.moving) view.liveFix = liveHint(game, selected.id, view.pir, t);
       const point = view.state === "airfield" ? aircraft?.find((a) => a.id === selected.id)?.flight ?? flightAt(world, sim, selected, t) ?? selected.home : view.free ?? view;
       if (Number.isFinite(point.lat) && Number.isFinite(point.lon)) {
+        if (view.state === "airfield" && req.op === "lens" && req.fieldMotion)
+          return fieldAircraft({ state: view.state, live: view.live }, sim, t, selected, point, false);
         const { x, y, z } = sunLocal(point.lat, point.lon, Date.parse(world.epoch) + t * 1e3);
         view.solar = { elevation: Math.asin(Math.max(-1, Math.min(1, y))) * 180 / Math.PI, azimuth: Math.atan2(x, -z) * 180 / Math.PI };
+        if (view.state === "airfield" || view.free) {
+          const { altitude, azimuth, lit } = moonPlace(point.lat, point.lon, Date.parse(world.epoch) + t * 1e3);
+          view.moon = { altitude, azimuth, lit };
+          if (view.free) view.navigationCloud = cloudFraction(world.weather, point.lat, point.lon, t / 3600);
+        }
         if (view.state === "airfield") {
           view.sun = view.solar.elevation;
           view.fieldWeather = cloudFraction(world.weather, point.lat, point.lon, t / 3600);
-          view.visitors = visitors(world, sim, t, selected.home.id);
-          view.blue = fieldBlue(world, sim, t, selected, view.visitors);
-          view.trafficFollow = followTraffic(world, sim, t, selected, point, view.visitors);
-          view.redAir = fieldFlyby(sim, t, selected, point);
+          fieldAircraft(view, sim, t, selected, point, true);
           const modes = modesOf(selected);
           const usual = view.sun > FREE.twilight && modes.includes("EO") ? "EO" : modes.includes("IR") ? "IR" : "EO";
           view.mode = modes.includes(req.mode) && !isRadar(req.mode) ? req.mode : usual;
@@ -10067,6 +10315,25 @@ ${target.title}. Best GSD at maximum elevation.`,
       camera: view
     };
   }
+  function imageData(shot, pir) {
+    const { mode, gsd, radarTrack } = shot, radar2 = isRadar(mode);
+    const angle = (d) => Math.round(d) + "°";
+    const bearing3 = (d) => String(Math.round(d)).padStart(3, "0") + "°";
+    return {
+      sensor: MODE_TEXT[mode],
+      tier: TIER_TEXT[tierOf(gsd)],
+      gsd: gsd.toFixed(2) + " m",
+      niirs: niirs(gsd).toFixed(1),
+      required: TIER_TEXT[pir.min_res],
+      aimed: partOfShot(world, shot),
+      elevation: angle(shot.elevation),
+      azimuth: bearing3(shot.azimuth),
+      slant: Math.round(shot.slantKm) + " km",
+      cloud: radar2 ? "not a factor" : pct(shot.cloud),
+      ...radar2 ? {} : { sun: angle(shot.sun) },
+      ...radarTrack == null ? {} : { track: bearing3(Math.round(radarTrack) % 360) }
+    };
+  }
   function worksheet(req, t) {
     const shot = check(game.log.shots.find((s) => s.id === req.shot), "Unknown exposure.");
     check(delivered(shot, t), "Exposure has not been delivered.");
@@ -10078,6 +10345,7 @@ ${target.title}. Best GSD at maximum elevation.`,
       parts: spec.parts,
       undetermined: UNDETERMINED,
       finding: shot.finding,
+      ...req.imageData ? { imageData: imageData(shot, pir) } : {},
       observables: spec.observables.map((o) => pick(o, "id prompt level part options"))
     };
   }
@@ -10100,12 +10368,30 @@ ${target.title}. Best GSD at maximum elevation.`,
       channel: ""
     };
   }
+  function reportSources({ pir, held, pending }, cites, t) {
+    const parts = pir.parts ? [[pir.id, pir.parts.fixed.name], [pir.parts.moving.target, pir.parts.moving.name]] : [[pir.id, "Sources"]];
+    const groups2 = parts.map(([id, name]) => {
+      const shots = held.filter((s) => s.pir === id);
+      const ready = shots.filter((s) => s.finding);
+      const cited = ready.filter((s) => cites.includes(s.id));
+      return { id, name, count: shots.length ? `${ready.length} of ${shots.length} exploited · ${cited.length} cited` : "No imagery held" };
+    });
+    const rows = Object.fromEntries(held.map((shot) => [shot.id, {
+      source: sourceLine(world, shot, t),
+      finding: findingLine(shot),
+      note: shot.finding?.note?.trim().slice(0, 80)
+    }]));
+    const due = Object.fromEntries(pending.map((s) => [s.id, dtg(s.availableAt)]));
+    return { groups: groups2, rows, due };
+  }
   function draft(req, t) {
     const pir = requirementAt(req.draft?.pir || req.pir, t), value = { ...req.draft, pir: pir.id };
     const state = requirementState(world, game, pir.id, t);
     value.cites = heldCitations(state, value.cites);
+    const sources = req.sources && (value.action === "DISSEMINATE" || value.action === "QUALIFY") ? reportSources(state, value.cites, t) : void 0;
     return {
       pir: pir.id,
+      sources,
       cites: value.cites,
       retry: retryForDraft(state, value, t, req.replay),
       text: compose(world, game, value, t),
@@ -10119,7 +10405,7 @@ ${target.title}. Best GSD at maximum elevation.`,
       escalation: canEscalate(world, game, pir.id, t)
     };
   }
-  function action(name, args) {
+  function action(name, args, receipt) {
     let result;
     const [a, b, c, d, more] = args;
     switch (name) {
@@ -10195,7 +10481,11 @@ ${target.title}. Best GSD at maximum elevation.`,
     }
     if (result?.ok === false) return { ...result, why: result.why || result.problems?.join(" ") };
     if (!result) return { ok: false, why: "Action unavailable." };
-    return { result, ...result.ok ? result : {} };
+    return {
+      result,
+      ...result.ok ? result : {},
+      ...receipt && name === "order" ? { orderReceipt: orderReceipt(game, result) } : {}
+    };
   }
   function dispatch(req) {
     if (req.op === "open") open(req);
@@ -10229,13 +10519,15 @@ ${target.title}. Best GSD at maximum elevation.`,
       case "cue":
         return cues.choose({ ...req, t });
       case "action":
-        return action(req.action, req.args || []);
+        return action(req.action, req.args || [], req.orderReceipt);
       case "events":
         return { events: eventRows(t, req.limit ?? 100, req.offset ?? 0, true) };
       case "worksheet":
         return worksheet(req, t);
       case "draft":
         return draft(req, t);
+      case "redOrders":
+        return redOrders(world, game, req.t);
       case "outbrief":
         return { html: printableOutbrief(world, game, t) };
       case "standing":
@@ -10258,7 +10550,7 @@ ${target.title}. Best GSD at maximum elevation.`,
           true
         );
       case "shot":
-        return { camera: replayShot(game, worksheet(req, t).shot) };
+        return { camera: replayShot(game, worksheet(req, t).shot, req.renderScreens) };
       case "search":
         return { crew: crewAt(game.sim, req.asset, t), search: searchAt(game.sim, req.asset, t), hold: holdAt(game.sim, req.asset, t) };
       case "fixes":

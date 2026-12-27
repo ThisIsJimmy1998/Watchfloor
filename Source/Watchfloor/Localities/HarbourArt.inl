@@ -517,5 +517,20 @@ void HarbourArt(const FBackdrop& W,const FCoastGrid& Coast,bool West)
     if(West) District.WesternBasin();
     else District.SurfaceBasin();
     HainanWoods(W,Coast,West,District.Grove);
-    District.Grove.Submit(W.World.Root(),LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Art/M_Solid.M_Solid")));
+    // Reuse one local material for the hill and harbour plantings. The
+    // shared mesh and the materials of all neighbouring sites stay intact.
+    auto* Stage=W.World.Root();
+    auto* Trees=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Art/M_Solid.M_Solid"));
+    if(!Stage || !Trees) return;
+    if(auto* Woodland=UMaterialInstanceDynamic::Create(Trees,Stage))
+    {
+        Woodland->SetScalarParameterValue(TEXT("HainanCanopy"),1.f);
+        TInlineComponentArray<UInstancedStaticMeshComponent*> Batches;
+        Stage->GetComponents(Batches);
+        for(auto* Batch:Batches)
+            if(Batch->ComponentHasTag(TEXT("WatchfloorGrove")) && Batch->GetMaterial(0)==Trees)
+                Batch->SetMaterial(0,Woodland);
+        Trees=Woodland;
+    }
+    District.Grove.Submit(Stage,Trees);
 }

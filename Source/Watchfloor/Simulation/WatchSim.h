@@ -2,6 +2,7 @@
 
 #include "Rules.h"
 #include <array>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -125,6 +126,8 @@ public:
     double panX=0, panZ=0, fieldWidth=0;
     void refresh(bool withPlan=false);
     void refreshView(bool onlyIfDue=false);
+    void sampleFieldMotion(bool settle=false);
+    void sampleSiteMotion(int asset,Camera& display,bool settle=false);
     void review(double t);
     double highWater=0;
 private:
@@ -136,6 +139,9 @@ private:
     J holdSettings() const;
     double chooseCue(const char* mode,double targetTime,const J& saved=J());
     J activeLook;
+    double motionAt=-1;
+    std::optional<Camera> siteFrame;
+    Camera camera(int asset,const J& look) const;
     J viewRequest(const char* op) const;
     void projectView(const J& view);
     J gaze; // Viewing state only. Never persist it in the decision log.

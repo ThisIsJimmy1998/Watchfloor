@@ -11,12 +11,14 @@ from dragon_rig import ASSETS as DRAGON_ASSETS
 from traffic import ASSETS as TRAFFIC_ASSETS
 
 HERE = Path(__file__).resolve().parent
+SUPPORT = ('ready','start','parked','turnaround','repair')
 # X length, Y width, Z height in metres. Anchors include mast and root embedment.
 DIMENSIONS = {
     'sweep_male': (.134, 2.696, 2.692),
     'sweep_mq9': (.154, 3.113, 3.109),
     'sweep_uav': (.114, 2.298, 2.300),
     'sweep_kc130': (.204, 4.120, 4.120),
+    'netpen_tow': (1298.158, 120.796, 2.332),
     'dock_staging': (29.6, 150.14, 13.1),
     'amphib_storm': (237.4, 36.33, 46.3),
     'bulk190': (190.745, 32.184, 32.6),
@@ -35,6 +37,8 @@ DIMENSIONS = {
     'transport': (33., 39.08, 11.09),
     'falcon': (15.04, 10.03, 5.07),
     'hangar': (59.32, 37.48, 15.06),
+    'reef_hangar': (59.32, 37.48, 15.06),
+    'tower_andersen': (29.5235, 21.302, 50.),
     'palm': (8.39, 8.70, 12.85),
     'grove': (30.02, 27.18, 14.59),
     'windsock': (4.66, .84, 6.53),
@@ -79,8 +83,11 @@ def inspect(path):
         rooms = slots[:,1]
         assert np.all(slots[rooms>0,0]==130), name
         assert np.all((rooms[a]>0)==(rooms[b]>0)) and np.all((rooms[a]>0)==(rooms[c]>0)), name
-    if name in ('falcon','transport','dragon','hangar'):
+    if name in ('falcon','transport','dragon','hangar','reef_hangar'):
         assert abs(p[:,1].min()) < .002, ('Ground contact',name)
+    if name.startswith('blue_') and name.rsplit('_',1)[1] in SUPPORT:
+        assert abs(p[:,1].min()) < .0001 and 1.65 < p[:,1].max() < 3.25, name
+        assert 3900 < n < 35000, name
     if name.startswith('yard_'):
         assert abs(p[:, 1].min()) < .0001 and np.abs(p[:, [0, 2]].max(axis=0) + p[:, [0, 2]].min(axis=0)).max() < .0001
     if name.startswith('yard_passenger'):
@@ -107,6 +114,7 @@ if __name__ == '__main__':
     args = parser.parse_args()
     files = sorted(MODELS.glob('*.wfr'))
     blue = {'blue_' + model + suffix for model in ('mq9','mq4','rq4','rq170','rq180') for suffix in ('','_gear')}
+    blue.update(key+'_'+state for key in tuple(blue) if not key.endswith('_gear') for state in SUPPORT)
     blue.add('blue_mq9_prop')
     visitors = {'visit_' + model + part for model in ('f16', 'f22', 'f35', 'c17', 'e3', 'kc130')
                 for part in ('', '_wing', '_nose', '_port', '_starboard')}

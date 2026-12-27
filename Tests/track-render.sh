@@ -22,7 +22,7 @@ steps=15
 if [[ "$width" == 1440 || "$width" == 1280 ]]; then steps=19; fi
 grep "Track check completed with $steps frames" "$log"
 id="$(cat Saved/QA/TrackRun.txt)"
-[[ "$id" =~ ^[a-fA-F0-9]{32}$ && "$id" != "$prior" ]]
+[[ "$id" =~ ^[a-fA-F0-9]{32}$ && "$id" != "$prior" ]] || { echo "Invalid or stale test run ID" >&2; exit 1; }
 run="Saved/QA/TrackRun/$id"
 test -d "$run"
 test ! -e "$run/Failure.txt"

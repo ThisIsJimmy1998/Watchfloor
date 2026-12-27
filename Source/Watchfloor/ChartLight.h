@@ -142,7 +142,8 @@ struct FChartLight
     // Blend surface and scattering in linear light before the shared display
     // tone curve. Near grazing incidence the optical path gets longer, while
     // a dark hemisphere keeps only the underlying blue moonlight and lamps.
-    WatchWeather::FInk Surface(float Mu,float Sun,float Sea,float Lights,float R,float G,float B) const
+    WatchWeather::FInk Surface(float Mu,float Sun,float Sea,float Lights,float R,float G,float B,
+                               WatchWeather::FRelief::FSwell Swell={}) const
     {
         using namespace WatchWeather;
         const float Daylight=Smooth(-.105f,.24f,Sun);
@@ -169,15 +170,16 @@ struct FChartLight
         auto Channel=[&](float Day,float Dark,float Glare,float Warm,float Reflection,
                          float Lamp,float Halo,float Sky,float Tint,float Horizon)
         {
-            float Lit=Day*(.15f+.85f*Root)+Glare*Glint;
+            float Lit=Day*(.15f+.85f*Root)+Glare*Glint*(1.f+.77f*Swell.Flow+.39f*Swell.Ripple);
             Lit=Lit*Mix(1.f,Warm,Low)+Low*Reflection*(.38f+Glint);
             const float Color=Mix(Dark,Lit,Daylight)+Lamp*Glow+Halo*Haze;
             const float HazeColor=Mix(Sky,Tint,Dusk)*Scatter+Horizon*Copper;
             return Mix(HazeColor,Color,Transmit);
         };
-        const float Red=Mix(std::max(.005f,1.23f*Mix(R,Luma,.18f)),.0045f+.64f*std::min(.034f,R),Sea);
-        const float Green=Mix(std::max(.01f,1.20f*Mix(G,Luma,.18f)),.017f+.94f*std::min(.091f,G),Sea);
-        const float Blue=Mix(std::max(.007f,1.19f*Mix(B,Luma,.18f)),.034f+.84f*std::min(.102f,B),Sea);
+        const float Current=1.f+.26f*Swell.Flow*Daylight;
+        const float Red=Mix(std::max(.005f,1.23f*Mix(R,Luma,.18f)),.0045f*Current+.64f*std::min(.034f,R),Sea);
+        const float Green=Mix(std::max(.01f,1.20f*Mix(G,Luma,.18f)),.017f*Current+.94f*std::min(.091f,G),Sea);
+        const float Blue=Mix(std::max(.007f,1.19f*Mix(B,Luma,.18f)),.034f*Current+.84f*std::min(.102f,B),Sea);
         return FInk::Mapped([](float X){return FTransfer::Read(Tone.Display,X);},
             Channel(Red,.072f*Red+.002f,.44f,1.54f,.08f,Mix(.48f,.87f,Core*Core),.12f,.19f,.44f,.23f),
             Channel(Green,.134f*Green+.005f,.42f,.86f,.029f,Mix(.16f,.56f,Core*Core),.046f,.36f,.19f,.058f),

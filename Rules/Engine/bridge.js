@@ -6,16 +6,17 @@ import {fieldSound} from './field-sound.js';
 import {fieldFlyby} from './flyby.js';
 import {visitors} from './visitors.js';
 import {fieldBlue} from './field-blue.js';
-import {assignment} from './orders.js';
+import {assignment,orderReceipt} from './orders.js';
 import {followTraffic} from './traffic-follow.js';
 import {picture} from './picture.js';
-import {sunLocal} from './src/geo.js';
+import {dtg,pct,sunLocal} from './src/geo.js';
+import {moonPlace} from './src/star-catalogue.js';
 import {cloudFraction} from './src/weather-field.js';
 import * as rules from './src/game.js';
 import * as sensors from './src/sensors.js';
 import * as reporting from './src/reporting.js';
 import {assess, gradeSheet} from './src/scoring.js';
-import {printableOutbrief} from './outbrief.js';
+import {printableOutbrief,redOrders} from './outbrief.js';
 import {UNDETERMINED, worksheetFor} from './src/target-data.js';
 import {isMoving, requirementId} from './src/tracks.js';
 import {flightAt} from './src/blue-flight.js';
@@ -100,6 +101,13 @@ function eventRows(t,limit,offset=0,full=false) {
   return events.slice(Math.max(0,end-limit),end).reverse().map(e => ({...(full ? e :
     pick(e, 'id t kind side severity title asset pir contact reportBy request')),text:e.detail || ''}));
 }
+function fieldAircraft(view,sim,t,selected,point,follow) {
+  view.visitors=visitors(world,sim,t,selected.home.id);
+  view.blue=fieldBlue(world,sim,t,selected,view.visitors);
+  if(follow) view.trafficFollow=followTraffic(world,sim,t,selected,point,view.visitors);
+  view.redAir=fieldFlyby(sim,t,selected,point);
+  return view;
+}
 // Extra camera samples are read-only. Keep challenge polling and watch
 // state refreshes on the same clock as the ordinary player feed.
 function lensFor(req,t,p,selected,aircraft) {
@@ -114,17 +122,27 @@ function lensFor(req,t,p,selected,aircraft) {
     if (view.ok && !view.free && view.moving) view.liveFix=liveHint(game,selected.id,view.pir,t);
     const point=view.state==='airfield' ? aircraft?.find(a=>a.id===selected.id)?.flight ?? flightAt(world,sim,selected,t) ?? selected.home : view.free ?? view;
     if (Number.isFinite(point.lat) && Number.isFinite(point.lon)) {
+      // The pad's extra animation tick replaces only the aircraft rows.
+      // Full frames still own the light, weather, sensors and T control.
+      if(view.state==='airfield' && req.op==='lens' && req.fieldMotion)
+        return fieldAircraft({state:view.state,live:view.live},sim,t,selected,point,false);
       const {x,y,z}=sunLocal(point.lat,point.lon,Date.parse(world.epoch)+t*1000);
       view.solar={elevation:Math.asin(Math.max(-1,Math.min(1,y)))*180/Math.PI,azimuth:Math.atan2(x,-z)*180/Math.PI};
+      if (view.state==='airfield' || view.free) {
+        // Presentation only. Keep collection geometry, the EO threshold and
+        // the original mode selection independent of reflected moonlight.
+        const {altitude,azimuth,lit}=moonPlace(point.lat,point.lon,Date.parse(world.epoch)+t*1000);
+        view.moon={altitude,azimuth,lit};
+        // The free camera can point at a distant horizon. Only the local
+        // lighting uses the aircraft's weather. Keep view.cloud on its ray.
+        if (view.free) view.navigationCloud=cloudFraction(world.weather,point.lat,point.lon,t/3600);
+      }
       if (view.state==='airfield') {
         // blue-sight.js uses the actual position of the aircraft for twilight.
         // Even a radar-only aircraft can show navigation video, never evidence.
         view.sun=view.solar.elevation;
         view.fieldWeather=cloudFraction(world.weather,point.lat,point.lon,t/3600);
-        view.visitors=visitors(world,sim,t,selected.home.id);
-        view.blue=fieldBlue(world,sim,t,selected,view.visitors);
-        view.trafficFollow=followTraffic(world,sim,t,selected,point,view.visitors);
-        view.redAir=fieldFlyby(sim,t,selected,point);
+        fieldAircraft(view,sim,t,selected,point,true);
         const modes=sensors.modesOf(selected);
         const usual=view.sun>FREE.twilight && modes.includes('EO') ? 'EO' : modes.includes('IR') ? 'IR' : 'EO';
         view.mode=modes.includes(req.mode) && !sensors.isRadar(req.mode) ? req.mode : usual;
@@ -164,11 +182,25 @@ function read(req,t) {
       ...(selected && sensors.isSatellite(selected)?{windows:passForecast(world,sim,p,t)}:{})} : undefined,
     camera:view};
 }
+// The original imageDescription presents only the recorded look. Never
+// substitute the live sensor or the observation's part for the image's aim.
+function imageData(shot,pir) {
+  const {mode,gsd,radarTrack}=shot, radar=sensors.isRadar(mode);
+  const angle=d=>Math.round(d)+'°';
+  const bearing=d=>String(Math.round(d)).padStart(3,'0')+'°';
+  return {sensor:sensors.MODE_TEXT[mode],tier:sensors.TIER_TEXT[sensors.tierOf(gsd)],
+    gsd:gsd.toFixed(2)+' m',niirs:sensors.niirs(gsd).toFixed(1),required:sensors.TIER_TEXT[pir.min_res],
+    aimed:reporting.partOfShot(world,shot),elevation:angle(shot.elevation),azimuth:bearing(shot.azimuth),
+    slant:Math.round(shot.slantKm)+' km',cloud:radar?'not a factor':pct(shot.cloud),
+    ...(radar?{}:{sun:angle(shot.sun)}),
+    ...(radarTrack==null?{}:{track:bearing(Math.round(radarTrack)%360)})};
+}
 function worksheet(req,t) {
   const shot = check(game.log.shots.find(s => s.id === req.shot),'Unknown exposure.');
   check(rules.delivered(shot,t),'Exposure has not been delivered.');
   const pir = requirementAt(shot.pir,t), spec = worksheetFor(pir, isMoving(world,pir));
   return {shot, place:spec.place, keys:spec.keys, parts:spec.parts, undetermined:UNDETERMINED, finding:shot.finding,
+    ...(req.imageData?{imageData:imageData(shot,pir)}:{}),
     observables:spec.observables.map(o => pick(o,'id prompt level part options'))};
 }
 // As in the original report desk, only delivered exposures held on
@@ -186,17 +218,39 @@ function retryForDraft(state,draft,t,replay) {
   return {id,action,reading,certainty,comment,limitsText:limitsText || '',
     limits:[...(limits || [])],cites:[...cites],channel:''};
 }
+// report-desk.js groups citations by the part the analyst aimed at, never
+// by the evaluation of what an image actually showed. Use only delivered
+// shots. Pending orders and vendor preemptions have no recorded observation.
+function reportSources({pir,held,pending},cites,t) {
+  const parts=pir.parts ? [[pir.id,pir.parts.fixed.name],[pir.parts.moving.target,pir.parts.moving.name]] :
+    [[pir.id,'Sources']];
+  const groups=parts.map(([id,name])=>{
+    const shots=held.filter(s=>s.pir===id);
+    const ready=shots.filter(s=>s.finding);
+    const cited=ready.filter(s=>cites.includes(s.id));
+    return {id,name,count:shots.length ?
+      `${ready.length} of ${shots.length} exploited · ${cited.length} cited` : 'No imagery held'};
+  });
+  const rows=Object.fromEntries(held.map(shot=>[shot.id,{
+    source:reporting.sourceLine(world,shot,t),finding:reporting.findingLine(shot),
+    note:shot.finding?.note?.trim().slice(0,80)
+  }]));
+  const due=Object.fromEntries(pending.map(s=>[s.id,dtg(s.availableAt)]));
+  return {groups,rows,due};
+}
 function draft(req,t) {
   const pir = requirementAt(req.draft?.pir || req.pir,t), value = {...req.draft,pir:pir.id};
   const state = rules.requirementState(world,game,pir.id,t);
   value.cites=heldCitations(state,value.cites);
-  return {pir:pir.id, cites:value.cites, retry:retryForDraft(state,value,t,req.replay),
+  const sources=req.sources && (value.action==='DISSEMINATE' || value.action==='QUALIFY') ?
+    reportSources(state,value.cites,t) : undefined;
+  return {pir:pir.id, sources, cites:value.cites, retry:retryForDraft(state,value,t,req.replay),
     text:reporting.compose(world,game,value,t), problems:reporting.draftProblems(world,game,value,t),
     readings:reporting.READINGS, certainty:reporting.CERTAINTY, actions:reporting.ACTIONS, limits:reporting.LIMITS,
     applicable:Array.from(reporting.applicableLimits(pir,state.held.filter(s => value.cites?.includes(s.id)),t,state.pending.length)),
     channels:rules.channelsAt(world,game.sim,t), escalation:rules.canEscalate(world,game,pir.id,t)};
 }
-function action(name,args) {
+function action(name,args,receipt) {
   let result;
   const [a,b,c,d,more] = args;
   switch (name) {
@@ -243,7 +297,8 @@ function action(name,args) {
   }
   if (result?.ok === false) return {...result,why:result.why || result.problems?.join(' ')};
   if (!result) return {ok:false,why:'Action unavailable.'};
-  return {result,...(result.ok ? result : {})};
+  return {result,...(result.ok ? result : {}),
+    ...(receipt && name==='order'?{orderReceipt:orderReceipt(game,result)}:{})};
 }
 function dispatch(req) {
   if (req.op === 'open') open(req);
@@ -268,10 +323,11 @@ function dispatch(req) {
     case 'fieldSound': return fieldSound(world,game,t,req);
     case 'radio': return radio(req,t);
     case 'cue': return cues.choose({...req,t});
-    case 'action': return action(req.action,req.args || []);
+    case 'action': return action(req.action,req.args || [],req.orderReceipt);
     case 'events': return {events:eventRows(t,req.limit ?? 100,req.offset ?? 0,true)};
     case 'worksheet': return worksheet(req,t);
     case 'draft': return draft(req,t);
+    case 'redOrders': return redOrders(world,game,req.t);
     case 'outbrief': return {html:printableOutbrief(world,game,t)};
     case 'standing': return standing(t);
     case 'assess': return assess(world,game,t);
@@ -282,7 +338,7 @@ function dispatch(req) {
     case 'report': return {report:check(rules.reportsAt(game,t).find(r => r.id === req.report),'Unknown report.')};
     case 'exposureField': return capture(game,check(sensors.findCollector(world,req.asset),'Unknown collector.'),
       targetAt(req.pir,t),t,req,true);
-    case 'shot': return {camera:replayShot(game,worksheet(req,t).shot)};
+    case 'shot': return {camera:replayShot(game,worksheet(req,t).shot,req.renderScreens)};
     case 'search': return {crew:rules.crewAt(game.sim,req.asset,t),search:rules.searchAt(game.sim,req.asset,t),hold:rules.holdAt(game.sim,req.asset,t)};
     case 'fixes': return {...(req.shot ? fixReadout(game,req,t) : {fixes:rules.fixesOn(game,req.pir,t)}),
       estimate:rules.estimateAt(game.sim,req.pir,t)};

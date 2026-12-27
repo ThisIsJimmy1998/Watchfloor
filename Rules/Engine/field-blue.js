@@ -89,7 +89,10 @@ export function fieldBlue(world,sim,t,own,visitors) {
       Math.hypot(a.x-pos.x,a.y-pos.y)<radius[type]+radius[a.type]+2;
     if(visitors.some(overlaps)||rows.some(overlaps))continue;
     const running=!f.ground || !['parked','shutdown','lost'].includes(phase);
-    rows.push({id,type,phase,...pos,agl,gear,pitch,bank,running,offset:lightOffset(id)});
+    // Preserve flightAt's actual support state. A parked aircraft can
+    // be under repair, turning around, or ready for another task.
+    const support=f.ground ? f.state||'' : '';
+    rows.push({id,type,phase,...pos,agl,gear,pitch,bank,running,offset:lightOffset(id),support});
   }
   return rows;
 }

@@ -1,4 +1,5 @@
 #include "Sites.h"
+#include "Camera/PlayerCameraManager.h"
 
 // Seed 42. Each odd field step and each heading-locked step has a second
 // exposure with only the relevant aircraft layer suppressed. Keep the
@@ -46,6 +47,11 @@ void ACoralHUD::RunTrafficCheck()
     const FFieldLook* Window=FieldStep?&Windows[(PreviewStep-1)/2]:nullptr;
     const bool Visitor=Window && Window->Phase[0];
     const bool Follow=PreviewStep>=11 && PreviewStep<=14;
+    // Removing a visitor between paired QA frames is an instantaneous
+    // cut. Discard the prior cockpit history before measuring the blank
+    // treeline through the same lens. Live traffic stays continuous.
+    if(Visitor && TrafficMask==1 && PreviewFrame==2 && PlayerOwner->PlayerCameraManager)
+        PlayerOwner->PlayerCameraManager->SetGameCameraCutThisFrame();
     if(PreviewFrame==1)
     {
         NotifyUntil=0;
@@ -185,6 +191,16 @@ void ACoralHUD::RunTrafficCheck()
     }
     if(PreviewFrame>=24)
     {
+        // The opaque and glass controls use separate launches. Match the
+        // temporal sample before readback so tree edges seen through the
+        // canopy stay registered across launches and on the blank frame.
+        if(Visitor)
+        {
+            const int32 Phase=WatchSamplePhase(Canvas->SceneView);
+            if(!Require(Phase>=0 && PreviewFrame<=152,TEXT("visitor AA sample unavailable"))) return;
+            if(Phase!=0) return;
+            UE_LOG(LogTemp,Display,TEXT("Visitor test %d frame %d AA sample %d"),PreviewStep,PreviewFrame,Phase);
+        }
         FScreenshotRequest::RequestScreenshot(false);
         PreviewFrame=0;
     }

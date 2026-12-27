@@ -9,6 +9,9 @@
 
 namespace
 {
+#include "VisitorGlass.inl"
+#include "ShoreFinish.inl"
+
     // WFR1 is an indexed triangle list with positions in metres. The source
     // basis is right handed, Y up. Swapping Y and Z gives Unreal winding.
     struct FBakedVertex
@@ -91,6 +94,10 @@ namespace
         Section.ProcIndexBuffer.SetNumUninitialized(Indices);
         FMemory::Memcpy(Section.ProcIndexBuffer.GetData(), Bytes.GetData() + 12 + Vertices*24, Indices*4);
         for (uint32 I : Section.ProcIndexBuffer) if (I >= Vertices) return false;
+        if(Asset==TEXT("ex_sam"))
+            return WatchShore::Bind(Section,WatchShore::BatteryCount,WatchShore::BatteryBands,WatchShore::BatteryEdges,true);
+        if(Asset==TEXT("ex_laser"))
+            return WatchShore::Bind(Section,WatchShore::LaserCount,WatchShore::LaserBands,WatchShore::LaserEdges,false);
         return true;
     }
 }
@@ -104,7 +111,11 @@ UProceduralMeshComponent* WatchArt::Spawn(AActor* Owner, USceneComponent* Parent
     // disk reads on the flight line and retaining a second mesh after teardown.
     static TMap<FString, TWeakObjectPtr<UProceduralMeshComponent>> LiveModels;
     TWeakObjectPtr<UProceduralMeshComponent>& Existing = LiveModels.FindOrAdd(Asset);
-    FProcMeshSection Decoded;
+    // Preserve both sections on a cache hit, even when a second aircraft
+    // arrives during a first one's departure. Never copy its sensor mode.
+    const bool Fighter=Asset==TEXT("visit_f16") || Asset==TEXT("visit_f22") || Asset==TEXT("visit_f35");
+    FProcMeshSection Decoded,Pane;
+    const FProcMeshSection* Glass=Fighter && Existing.IsValid()?Existing->GetProcMeshSection(CockpitSlot):nullptr;
     const FProcMeshSection* Section = Existing.IsValid() ? Existing->GetProcMeshSection(0) : nullptr;
     if (!Section)
     {
@@ -113,6 +124,7 @@ UProceduralMeshComponent* WatchArt::Spawn(AActor* Owner, USceneComponent* Parent
             UE_LOG(LogTemp, Error, TEXT("Missing or invalid Watchfloor model %s"), *Asset);
             return nullptr;
         }
+        if(Fighter && SeparateCockpit(Decoded,Pane)) Glass=&Pane;
         Section = &Decoded;
     }
 
@@ -145,6 +157,11 @@ UProceduralMeshComponent* WatchArt::Spawn(AActor* Owner, USceneComponent* Parent
         Surface=Dry.Get();
     }
     if (Surface) Part->SetMaterial(0,Surface);
+    if(Glass && !Glass->ProcIndexBuffer.IsEmpty())
+    {
+        Part->SetProcMeshSection(CockpitSlot,*Glass);
+        if(Surface) Part->SetMaterial(CockpitSlot,Surface);
+    }
     Part->RegisterComponent();
     Existing = Part;
     return Part;

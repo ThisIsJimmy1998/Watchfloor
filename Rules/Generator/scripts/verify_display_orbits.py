@@ -23,6 +23,7 @@ from watchfloor import continuous, orbits
 
 # Pin the release data and the separate frozen fixture used by tests/conftest.py.
 SNAPSHOTS = {
+    "6d1d742f2dc07b4c725f3f7fcadc1a46bb047921826aa8dbbd898bf8ad3db24a": datetime(2026, 12, 21, tzinfo=timezone.utc),
     "41c1f25b0b977898b6b5954d00faefdfdbfdeb6286e450eb30d4928fedb840ee": datetime(2026, 12, 15, tzinfo=timezone.utc),
     "c2c1fbdc6dad2accc8eac901f81778bf7fef7724879a21366e72309a811a962e": datetime(2026, 11, 13, tzinfo=timezone.utc),
 }

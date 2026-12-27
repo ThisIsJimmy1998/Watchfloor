@@ -50,6 +50,14 @@ def check(base,name,zone,trim,centre,span):
     X,Y = x[idx],y[idx]
     assert np.all((X.max(1)<=west)|(X.min(1)>=east)|(Y.max(1)<=north)|(Y.min(1)>=south))
     assert np.all((X[:,1]-X[:,0])*(Y[:,2]-Y[:,0])<(X[:,2]-X[:,0])*(Y[:,1]-Y[:,0]))
+    # At review scale a 100 m cell produces a visible staircase. Verify
+    # the exposed edge itself, excluding triangles in the distant massif.
+    dry=z[idx]>0
+    bay=(np.abs(X.mean(1))<9600)&(np.abs(Y.mean(1))<5500)&dry.any(1)&~dry.all(1)
+    assert bay.sum()>5000
+    dx=X[bay]-np.roll(X[bay],1,axis=1)
+    dy=Y[bay]-np.roll(Y[bay],1,axis=1)
+    assert np.percentile(np.hypot(dx,dy).max(1),95)<=22
     # Match every partly or entirely dry tile edge, including the two endpoints.
     a = idx.ravel().astype(np.int64)
     b = np.roll(idx,-1,axis=1).ravel().astype(np.int64)

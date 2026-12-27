@@ -93,5 +93,29 @@ float3 leafHue=float3(.62,1.17,.45);
 float3 cropHue=lerp(leafHue,strawHue,step(0.,Farm.z));
 float lightness=dot(dry,float3(.2126,.7152,.0722));
 dry=lerp(dry,lightness*cropHue,abs(Farm.z))*(1.+Farm.x);
+// Basa only. Preserve the crop signal left by the measured survey after
+// adding warm stubble. Do not recolour dry plots or unplanted ground.
+if (abs(GridWS.x+1536.)<.5 && abs(GridWS.y+3072.)<.5 && Amount>0. && MapCoord.z>0.) {
+    const float3 weights=float3(.2126,.7152,.0722);
+    if (abs(Kind.x-1.)<.014 && Kind.y<-.021) {
+        // Only ease the illustrative stubble where the survey shows
+        // strong green. Keep standing crops and the Farm.z exclusions.
+        float pigmentG=(Survey.g-Survey.r)/max(.045,Survey.g+Survey.r);
+        float growth=smoothstep(.005,.193,pigmentG);
+        float measured=smoothstep(.004,.0115,max(0.,Survey.g-Survey.r)*pigmentG);
+        float plants=smoothstep(.0,.085,abs(Farm.z))*(1.-(.72-.27*measured)*smoothstep(.045,.34,Farm.z));
+        float3 leaf=dry*float3(.58,1.18,.92);
+        leaf*=dot(dry,weights)/max(.0001,dot(leaf,weights));
+        dry=lerp(dry,leaf,.63*plants*growth);
+    } else if (abs(Kind.x-2.)<.008 && Kind.y<-.06) {
+        // Only marked mineral bars adjacent to permanent inland water.
+        // Neutral silt keeps the measured brightness, bands and shadow.
+        float gravel=smoothstep(.06,.115,-Kind.y)*MapCoord.z;
+        float pale=smoothstep(.035,.165,min(Survey.r,Survey.g));
+        float3 stone=float3(1.02,1.,.94);
+        stone*=dot(dry,weights)/dot(stone,weights);
+        dry=lerp(dry,stone,.72*gravel*pale);
+    }
+}
 """
     return code,finish

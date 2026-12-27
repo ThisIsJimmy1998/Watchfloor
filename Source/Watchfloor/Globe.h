@@ -16,6 +16,12 @@ class FWatchGlobe
     int32 CachedWidth=0,CachedHeight=0;
     double CachedSeconds=-2.;
     int32 EarlyBin=-1,LateBin=-1;
+    // Finished textures live on the HUD. These arrays own a partial
+    // still only while its rows are being evaluated on the CPU.
+    TArray<FColor> StillColor;
+    TArray<uint8> StillLand;
+    double StillTime=-1.;
+    int32 StillColumns=0, StillRow=0;
     double CachedRadius=0.,CachedLat=0.,CachedLon=0.;
     FString CachedEpoch;
     TWeakObjectPtr<UProceduralMeshComponent> TrackSurface;
@@ -41,5 +47,7 @@ public:
     FVector2D Project(double Lat, double Lon, double AltKm=0.) const;
     float Daylight(int32 Width,int32 Height,double Seconds,const FString& Epoch,
                    TObjectPtr<UTexture2D>& Earlier,TObjectPtr<UTexture2D>& Later);
-    UTexture2D* Raster(int32 Width, int32 Height, double LightSeconds, UTexture2D* Reuse, const FString& Epoch={});
+    UTexture2D* Still(int32 ScreenWidth,double Seconds,bool Export,TObjectPtr<UTexture2D>& Texture);
+    UTexture2D* Raster(int32 Width,int32 Height,double LightSeconds,UTexture2D* Reuse,
+                       const FString& Epoch={},int32 Refine=0,bool Export=false);
 };

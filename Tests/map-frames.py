@@ -135,14 +135,16 @@ def project(n,lat,lon,alt=0.):
                      450+focal*(np.sin(pitch)*dz-np.cos(pitch)*local)/depth])
 
 def footprint(n):
-    lat,lon,alt=position(legion,rows[n]['t'])
+    lat,lon,_=position(legion,rows[n]['t'])
+    # coverage.js uses the route's reference altitude for access range.
+    alt=legion['route'][0]['alt'] or 550
     elev=np.deg2rad(exercise['meta']['rules']['satellite_min_elevation'][legion['sensor']])
     radius=np.arccos(earth_km*np.cos(elev)/(earth_km+alt))-elev
     azi=np.linspace(0,2*np.pi,360,endpoint=False)
     a=np.deg2rad(lat)
     b=np.arcsin(np.sin(a)*np.cos(radius)+np.cos(a)*np.sin(radius)*np.cos(azi))
     c=np.arctan2(np.sin(azi)*np.sin(radius)*np.cos(a),np.cos(radius)-np.sin(a)*np.sin(b))
-    return project(n,np.rad2deg(b),lon+np.rad2deg(c),.002)
+    return project(n,np.rad2deg(b),lon+np.rad2deg(c),2.)
 
 def sample(mask,xy,radius):
     x,y=np.rint(xy).astype(int)
@@ -189,8 +191,8 @@ for n in (2,3,4,5,6,7,9,30,31,32,33):
     icon=cyan(rgb[y-13:y+14,x-13:x+14])
     assert icon.sum()>27 and icon.any(axis=0).sum()>=13,(n,'satellite symbol',x,y)
     if n>=30:continue
-    # The native trace joins 30-second samples. Interpolate in screen
-    # space, checking both sides of the selected spacecraft at altitude.
+    # Probe the selected track against independent 30-second samples.
+    # The orbit and trail now have different vertex spacing and phase.
     def path(t):return project(n,*position(legion,t))
     points=[path(t) for t in range(14670,14881,30)]
     segments=np.concatenate([np.linspace(a,b,120) for a,b in zip(points,points[1:])])
@@ -215,9 +217,21 @@ for n in (20,21,22,29):
     # Use pixel centres, as in FWatchGlobe. The gradient on the unlit
     # limb can be under one pixel wide after the UHD box downsample.
     distance=np.hypot((x+.5)-800,(y+.5)-450)/radius
-    limb=rgb[(distance>.99)&(distance<1.01)]
+    # ChartLight::Rim lays the bright scattering shell at R + 0.30.
+    # The previous +/-1% band mixed its one-pixel rim with dark sky
+    # and satellite tracks that disappear when the chart is hidden.
+    shell=focal*100.3/np.sqrt(rows[n]['range']**2-100.3**2)
+    ring=np.abs(distance-1)<(shell-radius)/radius
+    limb=rgb[ring]
     sky=rgb[(distance>1.15)&(distance<1.22)]
-    assert np.median(limb[:,2])-np.median(sky[:,2])>26,(n,'atmosphere')
+    blue=np.median(sky[:,2])
+    assert np.median(limb[:,2])-blue>26,(n,'atmosphere')
+    # A single bright patch or a flight path must not stand in for the
+    # sunlit limb. Check the same threshold around 30-degree sectors.
+    yy,xx=np.nonzero(ring)
+    sectors=np.floor(np.degrees(np.arctan2(yy+.5-450,xx+.5-800))/30).astype(int)%12
+    lit=sum(np.median(limb[sectors==i,2])-blue>26 for i in range(12))
+    assert lit>=7,(n,'atmospheric coverage',lit)
     outer=rgb[(distance>1.)&(distance<1.003)]
     assert np.median(outer[:,2])-np.median(sky[:,2])>14,(n,'outer atmospheric shell')
     assert rgb[distance<.93,1].std()>12,(n,'surface detail')
@@ -281,4 +295,28 @@ for n,name in enumerate(('OPFOR','counterspace','weather','trails','orbits','lab
     diff=np.abs(chart(n)[155:684,116:1450]-chart(n-1)[155:684,116:1450]).max(axis=2)
     assert (diff>8).sum()>(1500 if name=='weather' else 75),(n,name,'unchanged layer')
 assert np.abs(chart(33)-chart(42)).mean()<.5,'layer restoration changed the chart'
+# Matched map states at LEGION-6. The 30-minute history ends at the
+# satellite. The faint 5,600-second orbit remains on both sides of it.
+def track_fraction(a,b):
+    assert {k:v for k,v in rows[a].items() if k not in ('step','layers')}=={
+        k:v for k,v in rows[b].items() if k not in ('step','layers')}
+    changed=np.abs(chart(a)-chart(b)).max(axis=2)>9
+    def arc(first,last):
+        times=rows[a]['t']+np.linspace(first,last,180)
+        xy=np.array([project(a,*position(legion,t)) for t in times]).T
+        return sample(changed,xy,2).mean()
+    return arc(-68,-28),arc(190,510)
+past,future=track_fraction(37,38)
+assert past>.82 and future<.15,('trail should end at the pin',past,future)
+# Captured MQ-9 03 transit leg from the fixed seed-42 order at 14630 s.
+# The prior hour lies southeast of the pin, away from the PIR and the
+# satellite. Sample only the clear part, after leaving the icon.
+origin=project(37,17.6762330968,110.1571280186,7.6)
+prior=project(37,15.7525202967,112.3285272544,7.6)
+segment=origin[:,None]+(prior-origin)[:,None]*np.linspace(.32,.98,30)
+delta=chart(37)-chart(38)
+flown=sample((delta[:,:,2]>9)&(delta[:,:,1]>6),segment,2).mean()
+assert flown>.78,('missing MQ-9 flight history',flown)
+past,future=track_fraction(38,39)
+assert min(past,future)>.82,('orbit should include both halves without history',past,future)
 print('Passed 28 control frames and 14 export and layer frames. Saves and decisions match the original private watch.')

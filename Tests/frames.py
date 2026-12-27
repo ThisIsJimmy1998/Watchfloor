@@ -45,6 +45,49 @@ still = load(slot / 'Frame-0001.png')
 for strip in (still[:round(55*scale)], still[-round(60*scale):]):
     assert strip.mean() > 50 and strip.std() > 3, 'UI bars in saved exposure'
 assert (slot / 'Frame-0001.png.view').is_file()
+
+
+# The small receipt covers about 21 source samples per axis. Each displayed
+# pixel must represent its area, not just the four texels nearest its centre.
+def check_exposure_review(source,shown):
+    v = np.arange(256) / 255.
+    linear = np.where(v <= .04045, v / 12.92, ((v + .055) / 1.055) ** 2.4)
+    h,w = shown.shape[:2]
+    def area(index, src, dst):
+        a,b = index*src/dst, (index+1)*src/dst
+        row = np.arange(int(a),int(np.ceil(b)))
+        return row, (np.minimum(row+1,b)-np.maximum(row,a))/(b-a)
+    # Subsample the tile, integrating every source pixel under each probe.
+    errs = []
+    for j in range(1,h-1,2):
+        ys,wy = area(j,len(source),h)
+        for i in range(1,w-1,2):
+            xs,wx = area(i,source.shape[1],w)
+            tile = linear[source[ys[:,None],xs]]
+            value = (tile * (wy[:,None]*wx)[:,:,None]).sum(axis=(0,1))
+            errs.append(np.abs(shown[j,i] - 255*value**(1/2.2)).mean())
+    assert np.mean(errs)<1 and np.percentile(errs,95)<2,('Receipt alias or wrong image',np.mean(errs),np.percentile(errs,95))
+    # The next frame must still display the original exposure in Fit.
+    fw,fh = 551*16/9*scale,551*scale
+    left,top = 527*scale-fw*.5,154*scale
+    px = np.arange(int(left+8),int(left+fw-8),13)
+    py = np.arange(int(top+8),int(top+fh-8),11)
+    u,v = (px+.5-left)*source.shape[1]/fw-.5,(py+.5-top)*len(source)/fh-.5
+    ix,iy = u.astype(int),v.astype(int)
+    a,b = (u-ix)[None,:,None],(v-iy)[:,None,None]
+    def row(y):
+        return linear[source[y[:,None],ix]]*(1-a)+linear[source[y[:,None],ix+1]]*a
+    fitted = 255*(row(iy)*(1-b)+row(iy+1)*b)**(1/2.2)
+    review = load(args.run / 'QA-17.png')[py[:,None],px]
+    assert np.abs(review-fitted).mean()<1, 'Review must use the full-resolution evidence'
+    print(f'Receipt p95 error {np.percentile(errs,95):.2f}, Fit mean {np.abs(review-fitted).mean():.2f} levels.')
+
+
+x0,y0,x1,y1 = (round(k*scale) for k in (620-42*8/9,762,620+42*8/9,804))
+with Image.open(args.run / 'QA-16.png') as receipt:
+    shown = np.asarray(receipt.crop((x0,y0,x1,y1)).convert('RGB'))
+check_exposure_review(still,shown)
+
 save = json.loads((slot / 'Watch.txt').read_text())
 world = json.loads((slot / 'Exercise.json').read_text())
 assessment = json.loads((slot / 'Assessment.json').read_text())

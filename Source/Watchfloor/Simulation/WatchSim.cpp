@@ -213,6 +213,8 @@ void Sim::select(int pir,int asset,bool withPlan) {
 }
 void Sim::projectView(const J& view) {
     activeLook=view;
+    motionAt=now;
+    siteFrame.reset();
     if(activeLook.object()) activeLook.set(TEXT("t"),now);
     if(gaze.object()) {
         // Adopt the clamped lens and bearing even on the initial ahead
@@ -240,6 +242,7 @@ J Sim::viewRequest(const char* op) const {
     // The original rules decide the default from profile, range and daylight.
     if(valid(assets[viewing].modes,manualSensor))
         requestData.set(TEXT("mode"),name(assets[viewing].modes[manualSensor]));
+    if(observing) requestData.set(TEXT("renderScreens"),true);
     if(gaze.object() && observing) requestData.set(TEXT("gaze"),gaze);
     requestData.set(TEXT("width"),width); requestData.set(TEXT("height"),height);
     if(fieldWidth>0) requestData.set(TEXT("field"),fieldWidth);
@@ -252,6 +255,27 @@ void Sim::refreshView(bool onlyIfDue) {
     if(reply["ok"].b()) projectView(reply["camera"]);
     else UE_LOG(LogTemp,Warning,TEXT("Lens read failed: %s"),*reply["why"].str());
 }
+// On the pad and on the common departure, update nearby aircraft at the
+// lens rate. A full watch read stays on its own clock. The player camera,
+// its timing, follow handoffs and collection eligibility stay with that read.
+void Sim::sampleFieldMotion(bool settle) {
+    // A paused frame should match reopening the watch at this precise instant.
+    if(!observing || now<=motionAt || (!settle && now-motionAt+1e-9<1./30.) || !valid(assets,viewing) ||
+       !valid(pirs,selected) || activeLook["state"].s()!="airfield") return;
+    motionAt=now;
+    auto requestData=viewRequest("lens");
+    requestData.set(TEXT("fieldMotion"),true);
+    const J view=rules.call(requestData)["camera"];
+    if(view["state"].s()!="airfield") return;
+    // activeLook can share its JSON object with the last complete reply.
+    // Copy just that outer object, retaining all non-motion fields verbatim.
+    J frame=obj();
+    frame.value->AsObject()->Values=activeLook.value->AsObject()->Values;
+    frame.set(TEXT("visitors"),view["visitors"]);
+    frame.set(TEXT("blue"),view["blue"]);
+    frame.set(TEXT("redAir"),view["redAir"]);
+    activeLook=frame;
+}
 void Sim::refresh(bool withPlan) {
     if(!valid(assets,viewing)||!valid(pirs,selected)) return;
     auto requestData=viewRequest("read");
@@ -262,9 +286,11 @@ void Sim::refresh(bool withPlan) {
 }
 bool Sim::action(const char* op,const TArray<J>& args) {
     if(now<highWater-.00001){ message="Return to the latest time to issue decisions."; return false; }
-    const J reply=rules.call(obj({{"op","action"},{"action",op},{"args",array(args)}}));
+    auto requestData=obj({{"op","action"},{"action",op},{"args",array(args)}});
+    if(FCStringAnsi::Strcmp(op,"order")==0) requestData.set(TEXT("orderReceipt"),true);
+    const J reply=rules.call(requestData);
     const bool ok=reply["ok"].b();
-    message=ok?"Decision recorded.":reply["why"].s("Action unavailable.");
+    message=ok?reply["orderReceipt"].s("Decision recorded."):reply["why"].s("Action unavailable.");
     if(ok) { plan=J(); planAsOf=-1; refresh(planning); }
     return ok;
 }
@@ -415,12 +441,43 @@ bool Sim::capture(int asset,bool preemptedOnly) {
     return ok;
 }
 
+// Only the image presented between full reads may use this sample. Keep
+// activeLook, the shutter, manual controls and challenge polling on the
+// watch reply. A changed subject or access state waits for that reply.
+void Sim::sampleSiteMotion(int asset,Camera& display,bool settle) {
+    if(!observing || asset!=viewing || !valid(assets,asset) || !valid(pirs,selected) ||
+       assets[asset].field<0 || !display.canCapture || display.site<0) return;
+    if(now>motionAt && (settle || now-motionAt+1e-9>=1./30.)) {
+        motionAt=now;
+        siteFrame.reset();
+        J look=rules.call(viewRequest("lens"))["camera"];
+        if(!look["ok"].b() || !look["live"].b() || look["free"].object() ||
+           look["orbital"].b() || look["asset"].s()!=assets[asset].uid ||
+           look["state"].s()!=activeLook["state"].s() ||
+           look["ccd"].b()!=activeLook["ccd"].b()) return;
+        look.set(TEXT("t"),now);
+        auto nextFrame=camera(asset,look);
+        if(!nextFrame.canCapture || nextFrame.pir!=display.pir || nextFrame.site!=display.site ||
+           nextFrame.mode!=display.mode || nextFrame.key!=display.key || nextFrame.variant!=display.variant ||
+           nextFrame.count!=display.count || nextFrame.status!=display.status) return;
+        // PointCamera keys shore geometry to a rounded island anchor.
+        // A regular read must own each rebuild and its frame-age reset.
+        if(nextFrame.key=="BARRIER" && (look["part"].s()!="moving" || nextFrame.variant=="true"))
+            for(const auto* axis:{"dx","dz"})
+                if(FMath::RoundToInt(look[axis].n())!=FMath::RoundToInt(activeLook[axis].n())) return;
+        siteFrame=std::move(nextFrame);
+    }
+    if(siteFrame) display=*siteFrame;
+}
+
 Camera Sim::camera(int asset) const {
+    return camera(asset,activeLook);
+}
+Camera Sim::camera(int asset,const J& look) const {
     Camera c;
     if(!valid(assets,asset) || now>=Day || asset!=viewing) {c.status="Awaiting selection";return c;}
     const Asset& a=assets[asset];
     c.mode=a.mode(); c.status=a.label;
-    const J look=activeLook;
     c.data=look;
     if(a.field>=0 && look["state"].s()=="airfield") {
         const J pose=a.data["flight"];

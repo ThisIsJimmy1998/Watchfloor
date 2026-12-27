@@ -304,20 +304,20 @@ def bindings(cases, inventory):
     mapping = dict(fighter='dragon dragon_body dragon_nose dragon_port dragon_starboard '
                            'dragon_nose_door dragon_port_door dragon_starboard_door',
         uav='reef_uav_body reef_uav_prop reef_uav_nose reef_uav_port reef_uav_starboard',
-        decoy='reef_decoy reef_decoy_flat amphib',
+        decoy='reef_decoy reef_decoy_flat yulin_float yulin_float_net',
         radar='radarhead radarsite reef_generator', dome='reef_dome', plant='workshop_long farm_tank',
         ssbn='ssbn ssbn_dock dock_staging', submarine='submarine', cruiser='destroyer055_helo',
         bulk='bulk bulk190 bulk200 bulk225', fishing=' '.join(['fishing']+['fishing'+str(i) for i in range(1,45)]),
         destroyer='destroyer destroyer_helo', frigate='destroyer054 destroyer054_helo',
-        lhd='amphib amphib_storm', trawler='trawler0 trawler1 trawler2 trawler_cargo0 trawler_cargo1 trawler_cargo2',
-        workboat='workboat workboat_spheres', fac='fac', wreck='wreck', pen='netpen',
+        lhd='amphib amphib_storm yulin_berth_net yulin_lane_net', trawler='trawler0 trawler1 trawler2 trawler_cargo0 trawler_cargo1 trawler_cargo2',
+        workboat='workboat workboat_spheres', fac='fac', wreck='wreck', pen='netpen netpen_tow',
         van='delivery_box', tel='reef_launcher', truck='delivery_tarp',
         fill='reef_pump freight_20', platform='offshore_deck offshore_antenna', boom='pontoon',
-        cover='', bus='yard_coach0 yard_coach1 yard_coach2 yard_passenger0 yard_passenger1',
+        cover='yulin_vault', bus='yard_coach0 yard_coach1 yard_coach2 yard_passenger0 yard_passenger1',
         vehicle='yard_vehicle', mines='yard_cradle', tarp='')
     kinds = {kind for c in cases for kind in c['normal'] + c['masked']}
     cpp = (CPP / 'Sites.cpp').read_text() + (CPP / 'Localities/DragonArt.inl').read_text()
-    for part in ('ReefAircraft.inl', 'BankArt.inl', 'YardArt.inl', 'HullArt.inl'):
+    for part in ('ReefAircraft.inl', 'BankArt.inl', 'YardArt.inl', 'HullArt.inl', 'HarbourMask.inl'):
         check(f'#include "Localities/{part}"' in cpp, f'Disconnected model bindings in {part}')
         cpp += (CPP / 'Localities' / part).read_text()
     check('FReefAircraft::Pose' in cpp and 'Contact.Drone.Animate' in cpp and

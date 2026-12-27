@@ -30,7 +30,7 @@ return float3(uvLocal,smoothstep(.001,.043,min(rim.x,rim.y)));
         hydro=node('TextureObjectParameter',-1610,col+990,parameter_name='SurveyImage',
                    texture=u.EditorAssetLibrary.load_asset('/Game/Art/Surfaces/T_ApronColor'),
                    sampler_type=u.MaterialSamplerType.SAMPLERTYPE_COLOR)
-        return dict(Hydro=hydro,MapCoord=coords,Amount=weight)
+        return dict(Hydro=hydro,MapCoord=coords,Amount=weight,GridWS=frame)
     plan=node('ComponentMask',-1650,col+740,r=True,g=True,b=False,a=False)
     assert edit.connect_material_expressions(coords,'',plan,'')
     sample=node('TextureSampleParameter2D',-1610,col+990,parameter_name='CrownShade' if canopy else 'SurveyImage',

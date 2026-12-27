@@ -53,20 +53,45 @@ def finish():
     u.log('Watchfloor saved ' + mat.get_name())
 
 
-def noise(name, coord):
+def noise(name, coord, reclaimed=False):
     """Band-limit interpolated value noise before sampling in grazing or orbital views."""
+    basis = ''
+    curve = '    f = f*f*(3.-2.*f);\n'
+    blend = f"""    {name} = (lerp(lerp(k.x,k.y,f.x),lerp(k.z,k.w,f.x),f.y)-.5)
+          * (1.-smoothstep(.27,1.25,length(fwidth({coord}))));"""
+    if reclaimed:
+        # Only the metre-scale grain on reclaimed coral shows a distinct
+        # square pattern in the optical views. The undistorted derivative
+        # still controls its cutoff. The triangular basis has unit area.
+        basis = """
+    bool fillGrain = Kind.x>1.5 && Kind.x<2.5 && Kind.y>1.5;
+    if (fillGrain) q = float2(.93060486*q.x-.53728497*q.y,1.07456994*q.y);"""
+        curve = ''
+        # A radial weight vanishes with zero slope at the opposite edge.
+        # Mixing the corner values breaks the old shared row/column phase.
+        # The 0.915 factor matches the original grain contrast.
+        blend = f"""    if (fillGrain) {{
+        k = frac((k+.85*h)*(k+1.43*j)*13.97);
+        float4 x = f.x-float4(0.,1.,0.,1.);
+        float4 y = f.y-float4(0.,0.,1.,1.);
+        float4 w = max(0.,.75-x*x-y*y-x*y);
+        w *= w;
+        {name} = .915*(dot(w,k)/dot(w,float4(1.,1.,1.,1.))-.5);
+    }} else {{
+        f = f*f*(3.-2.*f);
+        {name} = lerp(lerp(k.x,k.y,f.x),lerp(k.z,k.w,f.x),f.y)-.5;
+    }}
+    {name} *= 1.-smoothstep(.27,1.25,length(fwidth({coord})));"""
     return f"""
 float {name};
 {{
-    float2 q = {coord};
+    float2 q = {coord};{basis}
     float2 f = frac(q);
-    f = f*f*(3.-2.*f);
-    q = floor(q);
+{curve}    q = floor(q);
     float4 h = frac((q.x+float4(0.,1.,0.,1.))*.1031);
     float4 j = frac((q.y+float4(0.,0.,1.,1.))*.0973);
     float4 k = frac((h+.137)*j*113.759 + (h+j)*47.317);
-    {name} = (lerp(lerp(k.x,k.y,f.x),lerp(k.z,k.w,f.x),f.y)-.5)
-          * (1.-smoothstep(.27,1.25,length(fwidth({coord}))));
+{blend}
 }}
 """
 
@@ -204,10 +229,21 @@ if (Kind.x > 4.5 && Kind.x < 5.5) {
     pigment *= .93+.23*age;
     pigment += float3(.005,.011,.006)*saturate(.35+fleck);
     pigment *= clamp(.94+.76*Patch.x+1.04*Patch.y+.84*Patch.z,.25,1.78);
+    // Hainan only. At regional scale the pale leaf tips are much
+    // brighter than the closed woodland. Project the vertical derivative
+    // off the sight line so steep triangles do not trigger an early fade.
+    if (HainanCanopy>.5 && Lift.y>.5) {
+        float3 stepY=cross(ddy(World.xyz)*.01,ToEye.xyz);
+        float span=length(stepY)*FramePixels.y;
+        float distant=smoothstep(1800.,6800.,span);
+        float yellow=smoothstep(.035,.31,(pigment.r-pigment.b)/max(.005,pigment.g));
+        pigment*=lerp(float3(1.,1.,1.),float3(.34,.50,.82),distant*yellow);
+    }
 }
 return saturate(pigment*(1. + wear - .24*wet));
 """, -490, Tint=paint, Grain=grit, Rain=rain, Kind=uv, Lift=elev, Patch=leaves, World=pos,
-                Plan=plan, ToEye=eye, Matte=(paint,'A'), Optical=optical), prop.MP_BASE_COLOR)
+                Plan=plan, ToEye=eye, Matte=(paint,'A'), Optical=optical, FramePixels=node('ViewSize',2050),
+                HainanCanopy=node('ScalarParameter',2250,parameter_name='HainanCanopy',default_value=0.)), prop.MP_BASE_COLOR)
     link(custom("""
 if(Optical>.5 && Kind.x<-.5 && Lift.y>.5) {
     if(Kind.x< -4.5) return clamp(Matte*(1.-.20*Rain),.08,.34);
@@ -284,6 +320,9 @@ def land():
     from pathlib import Path
     scans = runpy.run_path(str(Path(__file__).with_name('surfaces.py')))['surfaces'](node,edit,pos,uv)
     overlay=survey_inputs()
+    # All field pavements use one M_Land instance, independent of the
+    # terrain survey, ocean and orbital scenes. Bind no extra textures.
+    ramp=runpy.run_path(str(Path(__file__).with_name('ramp_shade.py')))['aircraft'](node,overlay)
     rock, cliff_inputs = runpy.run_path(str(Path(__file__).with_name('cliff.py')))['limestone'](node,edit,noise)
     overlay.update(cliff_inputs)
     overlay.update(survey_inputs('Crown'))
@@ -309,7 +348,7 @@ float2 grass = float2(.64*parcel.x-.77*parcel.y, .77*parcel.x+.64*parcel.y);
 float2 weeds = upland + float2(1.83*brush,1.37*clumps);
 float2 wisps = float2(.897*weeds.x-.442*weeds.y,.442*weeds.x+.897*weeds.y);
 float2 rows = float2(.042*p.x,.54*p.y+.038*p.x+.54*regional+.15*swath);
-""" + noise('reed','weeds*.98') + noise('blades','wisps*2.85') + noise('rowTone','rows') + noise('fleck','gravel*7.1') + noise('pores','wisps*36.') + noise('stain','wheel')
+""" + noise('reed','weeds*.98',reclaimed=True) + noise('blades','wisps*2.85') + noise('rowTone','rows') + noise('fleck','gravel*7.1') + noise('pores','wisps*36.') + noise('stain','wheel')
     # x is a pigment multiplier, y is the local water film, z is a height proxy.
     surface = custom(shared + """
 float wet = Rain*saturate(.67 + .67*regional + .56*clumps - .22*fleck);
@@ -386,6 +425,39 @@ if (Kind.x<.5) {
     bump += .26*pores;
 } else {
     shade = 1. + .16*fleck + .12*pores;
+}
+// Road dust, compacted wheel paths and intermittent edge erosion.
+// Distances follow the clipped street instead of the airfield axes.
+// The signed fraction lets narrow earth tracks use a single worn pair
+// while wider asphalt roads show two. Average out below pixel scale.
+float lane = Kind.y+3.;
+float2 laneDelta = float2(ddx(lane),ddy(lane));
+float lanePixel = max(.0001,abs(laneDelta.x)+abs(laneDelta.y));
+// The long aggregate streaks follow the airfield. Derive the street
+// tangent from its cross-section so diagonal asphalt does not pick up
+// the same uninterrupted striations as the parallel runway.
+float2 alongLane = ddx(p)*laneDelta.y - ddy(p)*laneDelta.x;
+float skew = alongLane.y*alongLane.y/max(1.e-14,dot(alongLane,alongLane));
+if (Kind.y < -1.5 && Kind.x>1.5 && Kind.x<3.5) {
+    float dirt = Kind.x<2.5?1.:0.;
+    float wander = .092*brush+.062*swath+.029*reed;
+    float crossRoad = abs(lane+wander);
+    float away = lerp(abs(crossRoad-.49),crossRoad,dirt);
+    float rut = abs(away-lerp(.216,.485,dirt));
+    float band = lerp(.060,.130,dirt);
+    float wear = 1.-smoothstep(band*.43,band+lanePixel*.45,rut);
+    float margin = smoothstep(.67,.995,crossRoad+.13*clumps+.075*reed);
+    float shoulder = smoothstep(-.26,.28,brush-.74*clumps-.34*swath);
+    float visible = lerp(.48,.62,dirt)*(1.-smoothstep(.22,.83,lanePixel));
+    float acrossGrain = .18*(1.-dirt)*smoothstep(.015,.33,skew);
+    shade -= acrossGrain*(.45*stain+.32*rowTone);
+    float contact = wear*min(1.,band*2./lanePixel);
+    float eroded = margin*(.41+.59*shoulder);
+    float dry = lerp(.046,-.055,dirt);
+    shade += visible*(dry+.12*clumps+.12*reed-.23*eroded
+               +lerp(-.126,.29,dirt)*contact+.14*shoulder*margin);
+    bump -= visible*(.052*eroded+.044*contact);
+    wet += Rain*visible*(.18*contact-.09*margin);
 }
 return float3(max(.18,shade),saturate(wet),bump);
 """, -510, -860, PointWS=pos, Kind=uv, Rain=rain, Farm=farm, GridWS=overlay['GridWS'])
@@ -472,15 +544,63 @@ if (Kind.x>.5 && Kind.x<1.5 && Kind.y>0.) {
     float grain = clamp(scanned-1.,-.7,.74);
     float swath = smoothstep(-.14,.17,swept+.22*stubble);
     float edge = (1.-smoothstep(.01,.13,abs(swept)))*(1.-smoothstep(.10,.64,footprint));
+    // At Puerto Princesa the exposed east shoulder dries unevenly.
+    // Leave intermittent track pairs in surviving grass. Blend them
+    // into the existing fine and coarse patches ahead of the coast.
+    bool princesa = abs(GridWS.x+2048.)<.5 && abs(GridWS.y+2048.)<.5 && abs(GridWS.z-8192.)<.5;
+    if (princesa) {
+        float east = smoothstep(2110.,2540.,ground.x);
+        float faded = east*(.66+.32*smoothstep(-.36,.29,cut+.64*stubble));
+        float tufts = clamp(1.38*stubble-.84*cut+.34*(Finish.x-1.),-1.,1.);
+        cutTone = lerp(cutTone,tufts,faded);
+        swath = lerp(swath,saturate(.5+.66*tufts),faded);
+        edge *= 1.-faded;
+    }
     dry *= 1.+mown*(cutTone*(.128+.094*cut)+.29*stubble+.20*cut);
     dry *= 1.+mown*closeGround*((.21+.14*swath)*grain-.14*edge);
     dry *= lerp(float3(1.,1.,1.),float3(.93,1.04,.88),mown*swath);
+    // Puerto Princesa. The Philippine survey bake warms the grass beside
+    // the civil apron. Ease that cast at constant luminance, retaining the
+    // greener patches and the dry run out to the eastern threshold.
+    if (princesa) {
+        float west = smoothstep(0.,105.,ground.x)*(1.-smoothstep(681.,1300.,ground.x));
+        float side = smoothstep(25.,58.,abs(ground.y))*(1.-smoothstep(128.,181.,abs(ground.y)));
+        float excess = (Survey.r-Survey.g)/max(.01,Survey.r);
+        float bias = smoothstep(0.,.15,excess)*(1.-smoothstep(.17,.53,excess));
+        float shift = west*side*bias*strength*min(.10*dry.r,.16*dry.g);
+        dry += float3(-1.,.29726,0.)*shift;
+    }
 }
 """ + harvest + rock + """
+// At the two Bautista thresholds integrate the nominal 1.78 m stripe
+// width across a pixel. Work on both faces so subpixel coverage does
+// not depend on which side of the painted edge wins the depth test.
+float2 stripeStep = max(.001, fwidth(PointWS.xy*.01));
+if (Kind.y>11.5 && Kind.y<12.5 && Kind.x>2.5 && Kind.x<4.5) {
+    float endX = abs(1300.-abs(PointWS.x*.01-1300.)-21.5);
+    float fade = smoothstep(.48,1.12,stripeStep.y)*
+        (1.-smoothstep(3.56,7.,max(stripeStep.x,stripeStep.y)));
+    if (endX<15.+.5*stripeStep.x && fade>0.) {
+        // Cumulative covered length of six bars per side. The inner edge
+        // starts at 2.4 - 1.78/2. Adjacent bars have equal painted and clear spans.
+        float2 edge = PointWS.y*.01+float2(-.5,.5)*stripeStep.y;
+        float2 q = clamp((abs(edge)-1.51)/3.56,0.,6.);
+        float2 area = sign(edge)*1.78*(floor(q)+saturate(2.*frac(q)));
+        float longitudinal = saturate(.5+(15.-endX)/stripeStep.x);
+        float ink = saturate((area.y-area.x)/stripeStep.y)*longitudinal;
+        // Use the existing pavement on the clear side and the local
+        // asphalt tone beneath raised paint. Ease partial white coverage
+        // to match softened optical contrast. Close-up wear is unchanged.
+        float3 tar = Kind.x>3.5 ? float3(.082,.080,.092) : dry;
+        float3 white = float3(.595,.582,.498);
+        dry = lerp(dry,lerp(tar,white,ink*(.48+.52*ink)),fade);
+    }
+}
 // The field renderer paints the soft sky occlusion separately for each
 // group of stems. Sunlight still casts directional shadows through foliage.
 float contact = (1.-Shelter.r)*ShadeCoord.z*ShadeWeight;
 dry *= 1.-float3(.92,.87,.79)*contact;
+""" + ramp + """
 return saturate(dry*lerp(float3(1.,1.,1.),float3(.54,.58,.65),Finish.y));
 """, -430, Tint=paint, Finish=surface, Kind=uv, PointWS=pos, Farm=farm, **overlay, **scan('Color')), prop.MP_BASE_COLOR)
     link(custom("""
@@ -653,7 +773,25 @@ if (abs(Bank.x)<.5) {
                          smoothstep(-.24,.29,depth-.4*knoll+.2*coral));
         water=lerp(water,bank*relief,.71*shelfWeight);
     }
-    return lerp(water,float3(.72,.84,.86),saturate(Chop.z*(.37+.52*Rain)+fringe));
+    float breaking = Chop.z*(.37+.52*Rain);
+    // The east Hainan inlet has suspended sediment even where the chart
+    // drops off. The seabed response alone was making the bay as dark as
+    // open water. Retain its observed blue-green variation in the column.
+    // Limit the effect to the 9216 m survey, fading into the open sea.
+    if (abs(GridWS.z-9216.)<.5) {
+        float inlet = insideChart*MapCoord.z*saturate(Amount*2.);
+        float waterOnly = smoothstep(.004,.038,Survey.g-Survey.r)*
+                      (1.-smoothstep(.045,.105,Survey.r));
+        float3 suspended = clamp(Survey.rgb,float3(.003,.032,.049),float3(.023,.093,.116));
+        suspended *= float3(.59,1.04,1.24);
+        float mixing = saturate(.68+.21*lake+.23*depth+.13*shoals);
+        float scatter = clamp(.93+.13*Chop.x+.12*Chop.y+.18*lake+.12*depth,.69,1.18);
+        water += lerp(float3(.006,.046,.084),suspended,waterOnly)*mixing*scatter*inlet;
+        // Short fetch inside the basin. Storm waves and vessel wakes
+        // remain visible, with fewer high-contrast crests in light winds.
+        breaking *= 1.-inlet*(.77-.49*Rain);
+    }
+    return lerp(water,float3(.72,.84,.86),saturate(breaking+fringe));
 }
 // Submerged detail is stationary in the local tile, independent of the
 // surface wave clock. Break up gently curved chains with small coral heads.
@@ -688,7 +826,15 @@ if (Bank.x<0.) {
     float shelfMask = platform*(1.-smoothstep(4.1,7.3,waterDepth+lobesM));
     float sandMask = platform*(1.-smoothstep(2.3,5.25,waterDepth+.23*spur+.12*pinnacle+lobesM));
     sandMask *= 1.-.90*available*smoothstep(.146,.319,Survey.g);
-    float3 sand = float3(.132,.173,.192)*(.95+.18*pinnacle+.16*spur+.11*polyp);
+    // The shallow reef flat has a stronger green channel than the
+    // surrounding lagoon. Keep the measured colour variation under
+    // the wash and let darker coral break up the submerged rim.
+    float brightBed = smoothstep(.06,.31,Survey.g);
+    float shallowBed = available*waterMask*(1.-smoothstep(2.,5.,waterDepth));
+    float3 mineral = lerp(float3(.094,.164,.115),float3(.135,.281,.191),brightBed);
+    float3 sand = lerp(float3(.132,.173,.192),mineral,shallowBed);
+    sand *= .95+.18*pinnacle+.16*spur+.11*polyp;
+    sand *= 1.+shallowBed*(.21*bankShape+.19*spur+.12*polyp-.24*colonies);
     lagoon = lerp(lagoon,sand,.88*sandMask);
     float3 shoal = measured*(.94+.12*spur+.07*polyp-.12*heads);
     lagoon = lerp(lagoon,shoal,chartMix*(1.-.47*sandMask));
@@ -710,10 +856,29 @@ if (Bank.x<0.) {
     // Narrow, broken crests on the ocean face. Only wave motion moves
     // the wash. The relief remains attached to the survey frame.
     float pixel = max(length(u),length(v));
-    float steep = smoothstep(.074,.28,length(slope));
     float exposed = 1.-smoothstep(.171,.342,offshoreKm);
     float breaker = 1.-smoothstep(.65,3.65+.077*min(pixel,42.),abs(waterDepth-5.2+.72*spur+.52*polyp));
-    float windward = smoothstep(-.095,.15,dot(slope,float2(.78,-.626)));
+    // A derivative of bilinear 10 m depth changes discontinuously at
+    // chart joins. For the outer breakers only, take a 4 m centered
+    // difference across the same chart. Keep the original water depth,
+    // colour and lighting, and the existing slope near missing soundings.
+    float2 surfSlope = slope;
+    float chord = (1.-smoothstep(.13,.26,offshoreKm)) *
+                  (1.-smoothstep(1.25,3.75,pixel)) * smoothstep(.50,.65,Sounding) * available;
+    [branch] if (chord>0. && breaker>0.) {
+        float2 h = float2(.2/2048.,0.);
+        float ax = Texture2DSampleLevel(Hydro,HydroSampler,MapCoord.xy-h,0.).a;
+        float bx = Texture2DSampleLevel(Hydro,HydroSampler,MapCoord.xy+h,0.).a;
+        float ay = Texture2DSampleLevel(Hydro,HydroSampler,MapCoord.xy-h.yx,0.).a;
+        float by = Texture2DSampleLevel(Hydro,HydroSampler,MapCoord.xy+h.yx,0.).a;
+        float lo = min(min(ax,bx),min(ay,by));
+        float hi = max(max(ax,bx),max(ay,by));
+        float support = smoothstep(.40,.68,lo)*(1.-smoothstep(.09,.18,hi-lo));
+        float2 chordSlope = float2(ax-bx,ay-by)*(31.875/4.);
+        surfSlope = lerp(slope,chordSlope,chord*support);
+    }
+    float steep = smoothstep(.074,.28,length(surfSlope));
+    float windward = smoothstep(-.095,.15,dot(surfSlope,float2(.78,-.626)));
     float ripple = saturate(.38+1.34*Chop.x+.96*pinnacle+.76*polyp+.55*spur+.66*bankShape);
     surf = lerp(.23,.59,windward)*steep*exposed*breaker*ripple;
     return lerp(lagoon,float3(.72,.84,.86),saturate(surf+Chop.z*(.13+.22*Rain)));

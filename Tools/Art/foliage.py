@@ -219,30 +219,41 @@ class Mesh:
         self.fit(7.96,7.96,12.12)
 
     def tussock(self, straw):
-        # Small blades are viewed against mown grass. Bend the representative
-        # normals upward to retain the turf colour under low-angle sunlight.
-        palette = ['ad905d','bda46d','c5ae72'] if straw else ['808549','738047','8b915b']
-        # Spread slim, folded blades over a ragged footprint. Narrow the
-        # upper half, and increase the bend on the older, outer blades.
-        for k in range(28):
-            a = k*2.39996 + self.uniform(-.21,.21)
+        # Four shoots per root fan. Keep one bent leaf for the silhouette
+        # and three narrow, tapering leaves at different stages of growth.
+        # Fourteen fans still use just 84 triangles per visible instance.
+        green = ['747d48','6a783e','828952','777d53']
+        dry = ['957c55','ad956a','b19b75','908151']
+        for k in range(14):
+            a = k*2.39996 + self.uniform(-.24,.24)
             spread = sqrt(self.rng.random())
-            d = np.array([cos(a), sin(a), 0.])
-            across = np.array([-sin(a), cos(a), 0.])
-            p = d*spread*.70 - [0., 0., .036]
-            normal = -.14*d + [0., 0., 1.]
-            height = self.uniform(.13,.28) * (1.21-.35*spread)
-            lean = d*(.04+spread*self.uniform(.08,.25)) + across*self.uniform(-.05,.05)
-            bend = p + [0., 0., .61*height] + .29*lean
-            top = p + [0., 0., height] + lean
-            shade = self.rng.choice(palette)
-            width = self.uniform(.009,.019)
-            i = self.point(p-across*width, normal, shade, .73)
-            self.point(p+across*width, normal, shade, .81)
-            self.point(bend-across*.54*width, normal+d*.25, shade, .93)
-            self.point(bend+across*.54*width, normal+d*.25, shade, 1.02)
-            self.point(top, normal+d*.53, shade, 1.19)
-            self.faces.extend([(i,i+1,i+2),(i+2,i+1,i+3),(i+2,i+3,i+4)])
+            fan = np.array([cos(a), sin(a), 0.])
+            root = fan*spread*.70 - [0.,0.,.025]
+            height = self.uniform(.135,.26)*(1.2-.32*spread)
+            for blade in range(4):
+                direction = a + self.uniform(-.41,.41) + (blade-1.35)*1.48
+                d = np.array([cos(direction),sin(direction),0.])
+                across = np.array([-d[1],d[0],0.])
+                p = root + d*self.uniform(.017,.119)
+                # Outer leaves lean away from the centre. Vary the fold
+                # independently of the root so successive tufts overlap.
+                lean = d*self.uniform(.026,.114) + fan*(spread*self.uniform(.02,.09))
+                h = height*(1. if not blade else self.uniform(.55,1.12))
+                top = p+[0.,0.,h]+lean
+                normal = -.22*d+[0.,0.,1.]
+                shade = self.rng.choice(dry if (self.rng.random()<(.88 if straw else .09)) else green)
+                width = self.uniform(.004,.0085)
+                i = self.point(p-across*width,normal,shade,.43)
+                self.point(p+across*width,normal+d*.20,shade,.62)
+                if blade:
+                    self.point(top,normal+d*.57,shade,1.14)
+                    self.faces.append((i,i+1,i+2))
+                else:
+                    bend = p+[0.,0.,h*.55]+lean*.24
+                    self.point(bend-across*.59*width,normal+d*.26,shade,.84)
+                    self.point(bend+across*.59*width,normal+d*.39,shade,.93)
+                    self.point(top,normal+d*.74,shade,1.18)
+                    self.faces.extend([(i,i+1,i+2),(i+2,i+1,i+3),(i+2,i+3,i+4)])
 
     def write(self, path):
         blob = bytearray(struct.pack("<4sII", b"WFR1", len(self.points), 3*len(self.faces)))

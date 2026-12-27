@@ -73,8 +73,9 @@ void ACoralHUD::MapHeader()
         if(!I || Hot) Fill(X,61.5f,Widths[I],2,Aqua);
         if(!Tap(X,0,Widths[I],64)) continue;
         if(I==0){ PanelClosed=true; Chart.Expanded=false; }
-        if(I==1) OpenLogTab(4);
+        if(I==1) OpenMission(false);
         if(I==2) {
+            if(Game.highWater>=wf::Day) { ReturnToLatest(); return; }
             const auto Reply=Game.request(wf::obj({{"op","standing"},{"t",Game.highWater}}));
             if(Reply["ok"].b()){ WatchSummary=Reply; ReturnTo=Page; Page=Screen::Menu; }
             else Say(TEXT("Outbrief unavailable"));
@@ -189,7 +190,8 @@ void ACoralHUD::ChartTools(float X,float Y,float Width)
     for(int I=0;I<2 && I<Game.state["events"].count();++I)
     {
         const auto Event=Game.state["events"][I]; const float Top=H-175+I*24;
-        Disc(Edge+2,Top+7,1.85f,Gold);
+        const auto Side=Event["side"].s();
+        Disc(Edge+2,Top+7,2.f,Side=="blue"?Ink(0x8de1e4):Side=="red"?Ink(0xf28c7f):Gold);
         Label(Hm(Event["t"].n()).Replace(TEXT(":"),TEXT("")),Edge+14,Top+2,10,Muted,2);
         Label(Event["title"].str(),Edge+49,Top,12,Paper,0,0,482);
         if(Tap(Edge,Top,534,21)) OpenLogTab(0,Event["id"].str());

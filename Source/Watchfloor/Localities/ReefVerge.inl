@@ -36,9 +36,9 @@ void ShoreAnnex(const FBackdrop& W,FVector Base,double Yaw,int Metal)
 
 #include "ReefFill.inl"
 
-// Read the filtered shoreline directly from the already-registered WFT land.
-// The swash line and the stone toe share the same triangular interpolation.
-// Only colour, cover and roughness vary. All new points lie on existing faces.
+#include "FieryStrand.inl"
+
+// The swash line, sand and stone toe use the same registered beach.
 struct FFieryShore
 {
     struct FEdge { FVector2D A,D; double Inv; };
@@ -80,27 +80,15 @@ struct FFieryShore
             const auto* Old=Part->GetProcMeshSection(0);
             if(!Mat || !Mat->Parent || Mat->Parent->GetFName()!=FName(TEXT("M_Land")) ||
                !Old || Old->ProcVertexBuffer.IsEmpty() || Old->ProcVertexBuffer[0].UV0.Y<1.5) continue;
-            const auto& Indices=Old->ProcIndexBuffer;
-            for(int32 K=0;K+2<Indices.Num();K+=3)
+            FProcMeshSection Shore=*Old;
+            if(!FieryStrand::Trace(Shore,W.Shift)) continue;
+            for(int32 K=FieryStrand::Return;K<FieryStrand::Count;++K)
             {
-                const auto& V=Old->ProcVertexBuffer;
-                const auto A=V[Indices[K]].Position, B=V[Indices[K+1]].Position, C=V[Indices[K+2]].Position;
-                if(FMath::Min3(A.Z,B.Z,C.Z)>=-200. || FMath::Max3(A.Z,B.Z,C.Z)<=-200.) continue;
-                FVector2D Cross[2];
-                int32 Count=0;
-                auto Cut=[&](FVector P,FVector Q) {
-                    if((P.Z>-200.)==(Q.Z>-200.)) return;
-                    const auto Point=FMath::Lerp(P,Q,(-200.-P.Z)/(Q.Z-P.Z))*.01-W.Shift;
-                    Cross[Count++]={Point.X,Point.Y};
-                };
-                Cut(A,B); Cut(B,C); Cut(C,A);
-                if(Count!=2 || !OnSpit((Cross[0]+Cross[1])*.5)) continue;
-                const auto D=Cross[1]-Cross[0];
-                if(D.SizeSquared()>1.e-6) TideLine.Add({Cross[0],D,1./D.SizeSquared()});
+                const auto A=FieryStrand::Point(K),D=FieryStrand::Point(K+1)-A;
+                if((OnSpit(A) || OnSpit(A+D)) && D.SizeSquared()>1.e-6)
+                    TideLine.Add({A,D,1./D.SizeSquared()});
             }
             if(TideLine.IsEmpty()) continue;
-
-            FProcMeshSection Shore=*Old;
             auto& Vertices=Shore.ProcVertexBuffer;
             struct FDetail {float Distance; bool Fine;};
             TArray<FDetail> Detail;
@@ -167,7 +155,8 @@ struct FFieryShore
                 auto& V=Vertices[I];
                 const auto Point=V.Position*.01-W.Shift;
                 const FVector2D P(Point.X,Point.Y);
-                if(D>=14.f)
+                const float Mapped=D<1000.f?FieryStrand::SandCover(P):0.f;
+                if(D>=14.f && Mapped<=0.f)
                 {
                     if(Point.Z>=-.01) FReefFill::Tint(V,P);
                     continue;
@@ -175,13 +164,14 @@ struct FFieryShore
                 const float Swell=FMath::PerlinNoise2D(P*.043);
                 const float Scour=FMath::PerlinNoise2D(P*.219);
                 const float Reach=FMath::Clamp(10.f+6.f*Swell+3.f*Scour,6.5f,14.f);
-                const float Cover=1.f-FMath::SmoothStep(.43f*Reach,Reach,D);
+                const float Cover=FMath::Max(Mapped,1.f-FMath::SmoothStep(.43f*Reach,Reach,D));
                 const float Dry=FMath::SmoothStep(-2.02f,-1.12f,float(Point.Z)+.25f*Scour);
                 auto Sand=FMath::Lerp(Damp,Coral,Dry)*(.96f+.14f*Swell+.21f*Scour);
                 Sand.A=.63f+.26f*Dry;
                 V.Color=FMath::Lerp(V.Color.ReinterpretAsLinear(),Sand,Cover).ToFColor(false);
                 V.UV0.Y=FMath::Lerp(V.UV0.Y,2.,double(Cover));
             }
+            FieryStrand::Outcrop(Shore,W.Shift);
             Part->SetProcMeshSection(0,Shore);
             return;
         }
@@ -274,7 +264,7 @@ void ReefVerge(const FBackdrop& W, double Start, double End, double Lane)
     Strip(W,{1999,96},{2095,96},1.8,.012,.067,0xb5ad95);
     Strip(W,{2036,169},{2096,169},1.9,.016,.07,0xc4baa4);
     Strip(W,{2096,169},{2236,169},6.,.015,.079,0x918e80);
-    Strip(W,{2236,80},{2236,218},5.3,.011,.077,0x969181);
+    Strip(W,{2236,94},{2236,218},5.3,.011,.077,0x969181);
     Hedge({2105,177},{2229,177},2.7);
     Hedge({2104,160},{2204,160},3.4);
     for(int I=0;I<36;++I)
@@ -286,13 +276,19 @@ void ReefVerge(const FBackdrop& W, double Start, double End, double Lane)
     // Keep broken edging clear of the junctions. A pale shoulder, sealed
     // gutter and occasional drain lie along each side of the service roads.
     FRandomStream Verge(174831);
-    auto Edges=[&](FVector2D A,FVector2D B,double Half,double Top)
+    auto Edges=[&](FVector2D A,FVector2D B,double Half,double Top,double Retreat=0.)
     {
         const FVector2D U=(B-A).GetSafeNormal(), V(-U.Y,U.X);
         const double Span=(B-A).Size();
         for(int Side:{-1,1})
         {
-            auto At=[&](double D,double Y){return A+U*D+V*(Y*Side);};
+            // Keep the original random sequence and compress only the
+            // first 24 m of the verge adjoining the worn pavement.
+            auto At=[&](double D,double Y)
+            {
+                D+=Retreat*FMath::Max(0.,1.-D/24.);
+                return A+U*D+V*(Y*Side);
+            };
             Strip(W,At(0,Half+.73),At(Span,Half+.73),1.52,.005,Top-.032,0xb7ae99);
             Strip(W,At(0,Half+.21),At(Span,Half+.21),.4,.035,Top-.044,0x545954);
             Strip(W,At(0,Half-.38),At(Span,Half-.38),.28,Top,.014,0xcec8b1);
@@ -304,7 +300,7 @@ void ReefVerge(const FBackdrop& W, double Start, double End, double Lane)
                     Strip(W,At(D,Half+.38),At(D+1.62,Half+.38),.83,Top-.01,.014,0x4d5350);
             }
         }
-        for(double D=3.;D<Span-4.;D+=11.4)
+        for(double D=3.;D<Span-4.;D+=11.4) if(D>=Retreat)
             Strip(W,A+U*D,A+U*(D+3.71),.23,Top,.013,0xd2c9ae);
     };
     Edges({1619,21},{1667,21},4.,.107);
@@ -314,7 +310,7 @@ void ReefVerge(const FBackdrop& W, double Start, double End, double Lane)
     Edges({2095,73},{2095,164},4.,.107);
     Edges({2095,174},{2095,274},4.,.107);
     Edges({2100,169},{2232,169},3.,.094);
-    Edges({2236,82},{2236,165},2.65,.088);
+    Edges({2236,82},{2236,165},2.65,.088,12.);
     Edges({2236,173},{2236,216},2.65,.088);
 
     // The two large mapped workshop roofs have raised transverse ribs.

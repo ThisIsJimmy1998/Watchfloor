@@ -8,12 +8,12 @@ export PYTHON="${PYTHON:-python3}"
 suffix=
 if [[ "${1:-}" == --uhd ]]; then suffix=4K; shift; fi
 if (( $# == 0 )); then
-    set -- traffic blue sensor map planning gallery beam clock night track retask footprint feed-orders transition
+    set -- traffic blue contact sensor map library planning gallery beam clock night track retask footprint feed-orders transition
     if [[ -z "$suffix" ]]; then set -- "$@" radio radio-hd menu; fi
 fi
 for suite in "$@"; do
     case "$suite" in
-        traffic|blue|sensor|transition|map|gallery|planning|beam|clock|night|track|retask|footprint|feed-orders) ;;
+        traffic|blue|mission|redorders|thermal|reviewkeys|steering|fastfollow|follow|operations|boundary|orderstatus|alert|dusk|contact|sensor|shutter|transition|map|gallery|library|planning|beam|clock|night|track|retask|footprint|feed-orders) ;;
         radio|radio-hd|menu|track-narrow|track-handheld)
             if [[ -n "$suffix" ]]; then echo "$suite has a fixed resolution" >&2; exit 2; fi ;;
         *) echo "Unknown suite $suite" >&2; exit 2 ;;
@@ -41,6 +41,20 @@ run_suite() {
             if [[ "$name" == night-base ]]; then flags+=(-WatchLightsFallback); fi ;;
         clock|retask) store=Transition; flags+=(-WatchTransitionQA) ;;
         feed-orders) store=Orders; flags=(-WatchFeedOrdersQA) ;;
+        fastfollow) store=Follow; flags=(-WatchFollowQA -WatchFastFollowQA) ;;
+        steering) store=Sensor; flags=(-WatchSensorQA -WatchSteeringQA) ;;
+        reviewkeys) store=Plan; flags=(-WatchPlanningQA -WatchReviewKeysQA) ;;
+        mission) store=Plan; flags=(-WatchPlanningQA -WatchMissionQA) ;;
+        redorders) store=Plan; flags=(-WatchPlanningQA -WatchRedOrdersQA) ;;
+        thermal) store=Blue; flags=(-WatchBlueQA -WatchBlueThermalQA) ;;
+        shutter) store=Plan; flags=(-WatchPlanningQA -WatchShutterQA) ;;
+        library) store=Plan; flags=(-WatchPlanningQA -WatchLibraryQA) ;;
+        operations) store=Plan; flags=(-WatchPlanningQA -WatchOperationsLinksQA) ;;
+        boundary) store=Plan; flags=(-WatchPlanningQA -WatchOrderBoundaryQA) ;;
+        orderstatus) store=Plan; flags=(-WatchPlanningQA -WatchOrderStatusQA) ;;
+        alert) store=Plan; flags=(-WatchPlanningQA -WatchAlertQA) ;;
+        dusk) store=Sensor; flags=(-WatchSensorQA -WatchDuskQA) ;;
+        contact) store=Sensor; flags=(-WatchSensorQA -WatchAirContactQA) ;;
     esac
     if [[ "$type" == Planning ]]; then store=Plan; fi
     prior="$(cat "$qa/${store}Run.txt" 2>/dev/null || true)"
@@ -53,19 +67,47 @@ run_suite() {
         return 1
     }
     id="$(cat "$qa/${store}Run.txt")"
-    [[ "$id" =~ ^[A-Fa-f0-9]{32}$ && "$id" != "$prior" ]]
+    [[ "$id" =~ ^[A-Fa-f0-9]{32}$ && "$id" != "$prior" ]] || { echo "Invalid or stale $name run ID" >&2; return 1; }
     run="$qa/${store}Run/$id"
     test -d "$run"
     printf '%s\n' "$run" >"$root/$name-$width.path"
     if [[ -e "$run/Failure.txt" ]]; then cat "$run/Failure.txt"; return 1; fi
     if [[ "$name" = gallery ]]; then set -- "$@" --shipping; fi
+    if [[ "$name" == alert ]]; then
+        node Tests/alert-actions.mjs --run "$run" > "$root/$name-$width.check" 2>&1 || {
+            tail -18 "$root/$name-$width.check" >&2
+            return 1
+        }
+        tail -1 "$root/$name-$width.check" | tee -a "$root/progress.log"
+        return 0
+    fi
     local verify="$name"
+    local verifier=
+    if [[ "$name" == fastfollow ]]; then verify=follow; set -- "$@" --fast; fi
+    if [[ "$name" == redorders ]]; then verify=red-orders; fi
+    if [[ "$name" == reviewkeys ]]; then verify=review-keys; fi
+    if [[ "$name" == thermal ]]; then verifier=Tests/blue-thermal.py; fi
+    if [[ "$name" == operations || "$name" == boundary ]]; then
+        verify=tasking
+        set -- "$name" "$@"
+    fi
+    if [[ "$name" == orderstatus ]]; then verify=order-status; set --; fi
+    if [[ "$name" == shutter ]]; then
+        "$PYTHON" -B Tests/planning-frames.py "$run" "$@" | tee -a "$root/progress.log"
+    fi
+    if [[ "$name" == contact ]]; then verify=air-contact; fi
+    if [[ "$name" == library ]]; then
+        node Tests/library-log.mjs "$run" | tee -a "$root/progress.log"
+    fi
     if [[ "$name" == night-base ]]; then verify=night; set -- "$@" --expect fallback; fi
     if [[ "$name" == night ]]; then set -- "$@" --before "$(cat "$root/night-base-$width.path")"; fi
-    "$PYTHON" -B "Tests/$verify-frames.py" "$run" "$@" > "$root/$name-$width.check" 2>&1 || {
+    "$PYTHON" -B "${verifier:-Tests/$verify-frames.py}" "$run" "$@" > "$root/$name-$width.check" 2>&1 || {
         tail -18 "$root/$name-$width.check" >&2
         return 1
     }
+    if [[ "$name" == map ]]; then
+        "$PYTHON" -B Tests/chart-visibility.py "$run" "$@" | tee -a "$root/progress.log"
+    fi
     if [[ "$name" == footprint ]]; then
         "$PYTHON" -B Tests/reef-dome.py "$run" | tee -a "$root/progress.log"
     fi

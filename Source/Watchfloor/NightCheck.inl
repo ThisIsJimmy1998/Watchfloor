@@ -3,6 +3,9 @@
 // At each camera return to the same night after inspecting daylight.
 if(TransitionQA && FParse::Param(FCommandLine::Get(),TEXT("WatchNightQA")))
 {
+    // TickInput samples the physical cursor again on every draw. Keep
+    // hover out of each passive comparison frame, including the capture.
+    MX=MY=-1;
     struct FNightView { const char* Name; double Lat,Lon,Night,Day; };
     static constexpr FNightView Views[]={
         {"Earth",18.,115.,57600.,14400.},
@@ -20,7 +23,7 @@ if(TransitionQA && FParse::Param(FCommandLine::Get(),TEXT("WatchNightQA")))
     const auto& Aim=Views[SiteIndex];
     const double When=PhaseIndex==1?Aim.Day:Aim.Night;
     if(PreviewFrame==1) {
-        NotifyUntil=0; MX=MY=-1;
+        NotifyUntil=0;
         if(PreviewStep==1) {
             Heavy=false; ReviewSeed=42; Start(false);
             if(!Require(Started && Game.seed==42,TEXT("private night watch"))) return;

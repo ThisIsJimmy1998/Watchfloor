@@ -57,6 +57,27 @@ pairs = {
     'tracker-parked': 'tracker-tracking',
 }
 
+def check_roster(pixels):
+    # The five card symbols use the chart artwork even for old saves that
+    # lack a flying wing. Distinguish the long fuselage and the broad wing.
+    scale = width / 1600
+    areas, heights = [], []
+    for i in range(5):
+        x = 23 + i * ((1600 - 82) / 5 + 9)
+        def region(left, top, right, bottom):
+            return pixels[round(top*scale):round(bottom*scale), round((x+left)*scale):round((x+right)*scale), :3]
+        symbol = region(12, 817, 52, 855)
+        rows, cols = np.where((symbol[..., 1] > 120) & (symbol[..., 2] > 160))
+        area = len(rows) / scale**2
+        assert area > 40 and np.ptp(cols) / scale > 21, (i, 'missing aircraft silhouette', area)
+        areas.append(area)
+        heights.append((np.ptp(rows) + 1) / scale)
+        assert region(53, 807, 58, 866)[..., 1].max() < 110, (i, 'symbol or caption overlaps gutter')
+        for top in (810, 843):
+            assert (region(60, top, 290, top+21)[..., 1] > 140).sum() > 32*scale**2, (i, 'missing caption', top)
+    assert heights[0] > max(heights[1:]) + 1, ('MQ-9 profile', heights)
+    assert areas[3] > 1.2 * max(areas[:3] + areas[4:]), ('RQ-170 wing', areas)
+
 # Retain only sampled pixels, even with 4K frames. Compare each clean view
 # with actual HUD strip colors from its corresponding player-facing screen.
 held = {}
@@ -64,7 +85,11 @@ for name, path in files.items():
     with Image.open(path) as image:
         assert image.size == (width, height), (name, image.size)
         step = 4 if args.uhd else 2
-        rgb = np.asarray(image)[::step, ::step, :3].astype(np.int16)
+        pixels = np.asarray(image)
+        if name == 'hangar':
+            check_roster(pixels)
+        rgb = pixels[::step, ::step, :3].astype(np.int16)
+        del pixels
     h, w = rgb.shape[:2]
     bars = np.vstack([rgb[:4], rgb[-4:]])
     panel = name in {'hangar', 'battery-overhead', 'laser'}

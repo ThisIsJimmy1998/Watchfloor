@@ -226,6 +226,14 @@ void ACoralHUD::OpenExhibit(const wf::J& Site)
     Page=Screen::Exhibit;
     auto* Base=WatchArt::Spawn(Stage,Stage->GetRootComponent(),Laser?TEXT("ex_laser"):TEXT("ex_sam"),{0.,0.,-2.});
     if(!Base) { CloseExhibit(); Say(TEXT("The model is unavailable.")); return; }
+    // Only the stationary waterfront receives the site finish. Moving
+    // equipment, pennant, lights and all feed cameras keep their materials.
+    auto* Shore=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Art/M_Shore.M_Shore"));
+    if(Shore)
+    {
+        Shore->EnsureIsComplete();
+        Base->SetMaterial(0,Shore);
+    }
     ComputeSkyline(Exhibit,Base);
     auto Add=[&](const TCHAR* Name,FVector P)
     {

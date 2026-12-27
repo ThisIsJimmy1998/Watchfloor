@@ -3,12 +3,12 @@
 The native application creates one context per watch and loads the checked-in
 `Content/Rules/watch.js`. The script runs locally. Unreal owns graphics and persistence.
 
-From this directory use `npm install`, `npm run build`, and `npm test`. The build also accepts
-`ESBUILD` pointing to a local esbuild 0.27.7 executable. Tests require Node and access to
-git commit `4242bba`. No npm installation is needed to run the tests on the checked-in script.
+Run `node --test test/*.test.mjs` from this directory to check the supplied script. The tests need Node.js and the original Git history including `4242bba` and `98f2c95`. They run offline without installing npm packages.
+
+After changing the rules or bridge, rebuild `Content/Rules/watch.js` before running the tests or opening the game. The Mac build scripts use the checked-in bundle directly. From this directory run `npm install --no-package-lock` followed by `npm run build`. For an offline rebuild with an existing esbuild 0.27.7 executable, set `ESBUILD` to its path and run `node build.mjs`.
 
 The simulation, reporting and scoring dependency closure under `src/` is preserved byte
-for byte from that commit. The adapter computes the original detector geometry on the
+for byte from `4242bba`. The adapter computes the original detector geometry on the
 CPU, samples the original cloud and evidence model, and supplies scene descriptors to
 Unreal. Descriptor coordinates and pan are metres east and south from the sensor cue.
 The native launch feed closes 60 seconds after lift. The underlying physical climb and

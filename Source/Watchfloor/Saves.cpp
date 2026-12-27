@@ -131,6 +131,11 @@ bool ACoralHUD::SaveSnapshot(const FString& Title,bool Quick)
         {"threats",Chart.Denial},{"counterspace",Chart.Space},{"weather",Chart.Weather},{"coverage",Chart.Coverage}});
     Meta.set(TEXT("view"),wf::obj({{"asset",Asset},{"pir",Pir},{"shot",Shot},{"tab",int(Origin)},
         {"rate",Rate?Rate:ResumeRate},{"options",Options},{"lat",Globe.Latitude},{"lon",Globe.Longitude},{"zoom",MapZoom},{"projection",Chart.View},{"following",Chart.Following==Asset},{"panel",!PanelClosed}}));
+    // A marked chart contact can differ from the active sensor and even
+    // its roster position. Keep the stable identifier in display metadata.
+    const int Marked=Chart.Pick.Selected;
+    if(Marked>=0 && Marked<int(Game.assets.size()) && Game.assets[Marked].phase!=wf::Phase::Lost)
+        Meta["view"].set(TEXT("track"),Game.assets[Marked].uid);
     Meta.set(TEXT("epoch"),Game.rules.epoch);
     // Publish the metadata last. An interrupted copy never appears as loadable.
     if(!CopyWatch(Slot,Destination,Watch) || !SaveShelfFile(Destination/TEXT("Shelf.json"),Meta.dump()))
@@ -219,9 +224,13 @@ void ACoralHUD::RestoreShelfView()
         Chart.Following=View["following"].b() && Chart.View==3?Asset:INDEX_NONE;
         if(Chart.Following!=INDEX_NONE) Chart.FollowSlot=Slot;
     }
+    // MapPreset clears the card. Restore only an existing, eligible track
+    // after it runs. Older saves have no track and never imply a selection.
+    const auto Marked=View["track"].s();
+    if(!Marked.empty()) SelectTrack(Game.collector(Marked));
     if(SavedShot>=0 && SavedShot<int(Game.shots.size())) PickShot(SavedShot);
     if(SavedPir>=0 && SavedPir<int(Game.pirs.size())) Pir=SavedPir;
-    for(auto Target:{Screen::Desk,Screen::Plan,Screen::Log,Screen::Image,Screen::Report})
+    for(auto Target:{Screen::Desk,Screen::Plan,Screen::Log,Screen::Image,Screen::Report,Screen::Library})
         if(int(Target)==View["tab"].n()) Page=Target;
     // Loading a snapshot always resumes forward at the normal speed.
     Orbital=Game.assets[Asset].field<0;

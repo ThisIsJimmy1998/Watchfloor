@@ -23,6 +23,27 @@ struct FChartLens
 {
     static constexpr double Pi=3.14159265358979323846, Rad=Pi/180., Earth=100., Km=Earth/6371.0088;
     double Focus=1.,Distance=65.,S=0.,C=1.,Sp=0.,Cp=1.,Sh=0.,Ch=1.,Aim=100.,Depth=1.,Up=0.,Offset=0.;
+    // Earth's preset looks at the centre. Like world.js, zoom about the
+    // surface from the first gesture. Keep the centre ratio in snapshots,
+    // so older saves and the preset itself retain their physical eye height.
+    static double EarthPreset(double Aspect) { return 382./std::min(1.,Aspect); }
+    static double EarthHeight(double Preset,float Zoom,double Factor=1.)
+    {
+        const double Limit=std::max(520.,Preset-Earth);
+        const double Base=std::clamp(Preset/Zoom-Earth,7.,Limit);
+        return std::clamp(Base*Factor,7.,Limit);
+    }
+    static float EarthStep(double Preset,float Zoom,double Factor)
+    {
+        return float(Preset/(Earth+EarthHeight(Preset,Zoom,Factor)));
+    }
+    // world.js keeps the ground in view when widening a followed shot.
+    // An inward step or an outward gesture at the limit keeps its tilt.
+    static double ZoomPitch(double Tilt,double Before,double After,bool Following)
+    {
+        if(!Following || After<=Before) return Tilt;
+        return std::min(Tilt,std::max(0.,1.4-.25*std::log(std::max(1.,After))));
+    }
     void Set(double Lat,double Height,double Range,double Tilt,double Heading,bool Global,double AltKm)
     {
         Focus=Height*.5/std::tan(21.5*Rad); Distance=Range;

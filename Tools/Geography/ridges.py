@@ -64,7 +64,10 @@ def select(name,z,datum):
         score[row,col] = np.maximum(score[row,col],slope-peak[sector])
     limit = .0006 if name=='Andersen' else .00012
     cells = ndi.maximum_filter(score,size=2,origin=-1)[:-1,:-1]>=-limit
-    return ndi.maximum_filter(cells,3)&allowed
+    mask=ndi.maximum_filter(cells,3)&allowed
+    if name in ('Basa','Bautista'):
+        mask |= crest_strips(name,z,datum,allowed)
+    return mask
 
 
 def shape(mask):
@@ -78,6 +81,54 @@ def shape(mask):
     patches['start'] = np.cumsum(n)-n
     patches['sx'],patches['sy'] = sx,sy
     return patches
+
+
+def crest_strips(name,z,datum,allowed):
+    """Recover crests between the long edges of stretched horizon cells."""
+    # Near the field axes the grid has a short side of 14-44 m but its
+    # other side can already be over 400 m. A crest may pass between two
+    # low endpoints. Test the same DEM posts that WFP1 would store there.
+    x0=np.minimum(abs(X[:-1]),abs(X[1:]))
+    y0=np.minimum(abs(Y[:-1]),abs(Y[1:]))
+    # Entirely outside the WFC1 valley, the runway grading and the
+    # near landscape. Separate limits preserve the cross-field ridges.
+    distant=allowed & ((x0[None,:]>=11000.)|(y0[:,None]>=8400.))
+    wide=np.diff(Y)[:,None]<45.
+    tall=np.diff(X)[None,:]<45.
+    p=shape(distant & (wide|tall))
+    n=np.maximum(p['sx'],p['sy']).astype(int)
+    repeats=n-1
+    cells=np.repeat(p['cell'],repeats)
+    j,i=np.divmod(cells,len(X))
+    step=np.arange(len(cells))-np.repeat(np.cumsum(repeats)-repeats,repeats)+1
+    t=step/np.repeat(n,repeats)
+    along=wide[j,0]
+    x=X[i]+np.where(along,t*np.diff(X)[i],0.)
+    y=Y[j]+np.where(along,0.,t*np.diff(Y)[j])
+    edge=z[j,i]*(1.-t)+z[j+(~along),i+along]*t
+    dem=survey.read_layers(survey.GEO,survey.levels(),*survey.lonlat(name,x,y))[0]
+    row,col=np.where(allowed)
+    found=np.zeros_like(allowed)
+    # Only fill missing skyline samples with at least 0.5 mrad of relief.
+    # Include both ends of a ground roll and compare to ordinary vertices.
+    for at in (35.,2300.):
+        def bearings(u,v,height):
+            radius=np.hypot(u-at,v)
+            sector=np.floor(np.arctan2(v,u-at)*(2048/(2*np.pi))).astype(int)%2048
+            return sector,radius,(height-datum-1.23)/radius
+        sector,radius,slope=bearings(x,y,dem)
+        other,_,base=bearings(X[col],Y[row],z[row,col])
+        skyline=np.full(2048,-np.inf)
+        np.maximum.at(skyline,other,base)
+        np.maximum.at(skyline,sector,slope)
+        use=(slope>=skyline[sector]-.0003)&(dem-edge>=.0005*radius)
+        found[j[use],i[use]]=True
+    # Opposite sides of each measured edge must both be split. Extend
+    # along the short dimension for two more posts either side. Unsplit
+    # outer edges retain the same seam policy as other ridge patches.
+    rows=ndi.maximum_filter1d(found & wide,6,axis=0,origin=-1)
+    cols=ndi.maximum_filter1d(found & tall,6,axis=1,origin=-1)
+    return (rows|cols)&distant
 
 
 def samples(patches,z):

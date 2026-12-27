@@ -87,6 +87,74 @@ def rings(bounds, nx, ny):
     return xy,idx,inner,rect
 
 
+def coastal_levels(dem,cover):
+    # WorldCover suppresses positive near-zero bathymetry in tidal shallows.
+    # Retain elevated inland water surfaces at their measured elevation.
+    wet = (dem<=0) | ((dem<3) & (cover==80))
+    z = np.rint(np.where(wet,np.clip(dem,-5,-1),np.maximum(.25,dem))*4).astype(int)
+    return z
+
+def refine_shore(name, xy, idx, inner, z, rgb):
+    """Subdivide exposed banks without changing the inner tile or distant relief.
+
+    A projected background cell can span 18 pixels across the bay. Sample the
+    existing height, colour and land-cover rasters again on shorter edges. The
+    two faces of each edge must share exactly one new point, including on the
+    dry side. Never split an edge shared with the high-detail harbour mesh.
+    """
+    for _ in range(3):
+        dry = z[idx] > 0
+        mixed = idx[dry.any(1) & ~dry.all(1)]
+        centres = np.abs(xy[mixed].mean(1))
+        mixed = mixed[(centres[:, 0] < 10700) & (centres[:, 1] < 7200)]
+        if not len(mixed):
+            break
+        size = len(xy)
+        def edges(triangles):
+            other = np.roll(triangles,-1,axis=1)
+            return np.minimum(triangles,other)*size+np.maximum(triangles,other)
+        candidates = np.unique(edges(mixed))
+        a,b = np.divmod(candidates,size)
+        length2 = ((xy[a]-xy[b])**2).sum(1)
+        # Preserve WFL1 seam samples, and keep roughly two interpolants
+        # per native 30 m height interval at the nearest bay edges.
+        keys = candidates[(a>=inner) & (length2>21**2)]
+        if not len(keys):
+            break
+        a,b = np.divmod(keys,size)
+        mid = np.rint((xy[a]+xy[b])*.5).astype(int)
+        dem,colours,cover,_levels = survey.read_layers(
+            survey.GEO,survey.levels(),*survey.lonlat(name,*mid.T))
+        xy = np.vstack((xy,mid))
+        z = np.concatenate((z,coastal_levels(dem,cover)))
+        rgb = np.vstack((rgb,colours))
+        # Each triangle has zero, one, two or three split sides. Rotate
+        # once to make the split sides lead, then triangulate in place.
+        edge = edges(idx)
+        locations = np.searchsorted(keys,edge)
+        marked = keys[locations.clip(max=len(keys)-1)]==edge
+        counts = marked.sum(1)
+        batches = [idx[counts==0]]
+        for n in (1,2,3):
+            sel = counts==n
+            rotation = (marked[sel].argmax(1) if n==1 else
+                        (marked[sel].argmin(1)+1)%3 if n==2 else np.zeros(sel.sum(),int))
+            order = (rotation[:,None]+np.arange(3))%3
+            a,b,c = np.take_along_axis(idx[sel],order,axis=1).T
+            u,v,w = np.take_along_axis(locations[sel],order,axis=1).T + size
+            if n==1:
+                pieces = [(a,u,c),(u,b,c)]
+            elif n==2:
+                pieces = [(a,u,c),(u,b,v),(u,v,c)]
+            else:
+                pieces = [(a,u,w),(u,b,v),(w,v,c),(u,v,w)]
+            batches.extend(np.column_stack(tri) for tri in pieces)
+        idx = np.concatenate(batches)
+        ab,ac = xy[idx[:,1]]-xy[idx[:,0]],xy[idx[:,2]]-xy[idx[:,0]]
+        assert np.all(ab[:,0]*ac[:,1] < ab[:,1]*ac[:,0])
+    return xy,idx,z,rgb
+
+
 def bake(name, out):
     zone,trim = SITES[name]
     buf = (LOCAL/(name+'.wft')).read_bytes()
@@ -99,13 +167,12 @@ def bake(name, out):
     xy,idx,inner,extent = rings(bounds,w-1-trim,h-1)
     x,y = xy.T
     dem,rgb,cover,levels = survey.read_layers(survey.GEO,survey.levels(),*survey.lonlat(name,x,y))
-    # WorldCover suppresses positive near-zero bathymetry in tidal shallows.
-    # Retain elevated inland water surfaces at their measured elevation.
-    wet = (dem<=0) | ((dem<3) & (cover==80))
-    z = np.rint(np.where(wet,np.clip(dem,-5,-1),np.maximum(.25,dem))*4).astype(int)
+    z = coastal_levels(dem,cover)
     edge = ground[(y[:inner]-t)//step,(x[:inner]-l)//step]
     z[:inner] = np.maximum(-20,edge['z'].astype(int))
     rgb[:inner] = edge['rgb']
+    xy,idx,z,rgb = refine_shore(name,xy,idx,inner,z,rgb)
+    x,y = xy.T
     idx = idx[(z[idx]>0).any(axis=1)]
     used,reverse = np.unique(idx.ravel(),return_inverse=True)
     idx = reverse.reshape(-1,3)
@@ -118,6 +185,7 @@ def bake(name, out):
         np.add.at(sums,ids,normals)
     unit = sums/np.linalg.norm(sums,axis=1,keepdims=True)
     assert np.all(unit[:,2]>.008)
+    assert len(used)<=180000
     result = np.empty(len(used),POINT)
     result['x'],result['y'],result['z'] = x[used],y[used],z[used]
     result['rgb'],result['normal'] = rgb[used],np.rint(unit*127)

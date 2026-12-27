@@ -11,10 +11,17 @@ struct FTrackSelection
     struct FBounds { float X,Y,W,H; };
     std::vector<FPin> Visible;
     int Selected=-1,Focus=-1;
+    // Defer clicks on symbols behind the aircraft until its actual ink is known.
+    int HitSite=-1,HitPir=-1,HitAircraft=-1,DownAircraft=-1;
     double DownX=0.,DownY=0.,LastX=0.,LastY=0.,LastTime=-1.;
     bool Waiting=false;
-    void Clear() { Selected=Focus=-1; Waiting=false; LastTime=-1.; }
-    void BeginFrame() { Visible.clear(); }
+    void Clear() { Selected=Focus=DownAircraft=-1; Waiting=false; LastTime=-1.; }
+    void BeginFrame() { Visible.clear(); HitSite=HitPir=HitAircraft=-1; }
+    bool MarkerPending() const { return HitSite>=0 || HitPir>=0; }
+    bool HasPin(int Id) const
+    {
+        return Id>=0 && std::any_of(Visible.begin(),Visible.end(),[Id](const FPin& P){return P.Id==Id;});
+    }
     void Add(int Id,double X,double Y) { Visible.push_back({Id,X,Y}); }
     int Nearest(double X,double Y) const
     {
@@ -37,7 +44,15 @@ struct FTrackSelection
         }
         Focus=Best<0?First:Best;
     }
-    void Start(double X,double Y) { DownX=X; DownY=Y; Waiting=true; Focus=-1; }
+    void Start(double X,double Y) { DownX=X; DownY=Y; Waiting=true; Focus=-1; DownAircraft=HitAircraft; }
+    int Released(double X,double Y) const
+    {
+        if(DownAircraft<0) return Nearest(X,Y);
+        // Never transfer a held click to another collector if this one disappears.
+        for(const auto& P:Visible)
+            if(P.Id==DownAircraft && std::hypot(X-P.X,Y-P.Y)<24.) return P.Id;
+        return -1;
+    }
     bool Moved(double X,double Y)
     {
         if(Waiting && std::hypot(X-DownX,Y-DownY)>4.) { Waiting=false; LastTime=-1.; }

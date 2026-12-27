@@ -186,6 +186,7 @@ float FWatchGlobe::Daylight(int32 Width,int32 Height,double Seconds,const FStrin
         CachedLon==Longitude && CachedEpoch==Epoch;
     if(!Same)
     {
+        StillTime=-1.;
         // Moving the viewpoint invalidates both projections each frame.
         // Render the instantaneous sun just once while dragging or tracking.
         // Reuse the instantaneous frame if it lies on a shared time sample.
@@ -201,17 +202,54 @@ float FWatchGlobe::Daylight(int32 Width,int32 Height,double Seconds,const FStrin
         [&](int32 Bin,UTexture2D* Reuse){return Raster(Width,Height,300.*Bin,Reuse,Epoch);});
 }
 
-UTexture2D* FWatchGlobe::Raster(int32 Width,int32 Height,double LightSeconds,UTexture2D* Reuse,const FString& Epoch)
+// Leave moving views on the normal pair of clock textures. On a paused
+// high-DPI chart, publish only a complete plate, at the exact watch time.
+// The 2880 x 1620 budget matches the original high-quality 1.8x ceiling.
+UTexture2D* FWatchGlobe::Still(int32 ScreenWidth,double Seconds,bool Export,TObjectPtr<UTexture2D>& Texture)
+{
+    if(ScreenWidth<2560 || CachedWidth<1 || CachedHeight<1 || CachedSeconds<0.)
+    {
+        if(StillRow>0) { StillColor.Empty(); StillLand.Empty(); StillRow=0; }
+        StillTime=-1.;
+        return nullptr;
+    }
+    const int32 Budget=int32(std::sqrt(2880.*1620.*CachedWidth/CachedHeight));
+    const int32 Columns=FMath::Min(ScreenWidth>=2880?2880:2560,Budget);
+    if(Columns<=2048) return nullptr;
+    if(StillTime!=Seconds || StillColumns!=Columns)
+    {
+        StillTime=Seconds; StillColumns=Columns; StillRow=0;
+        if(!Export) return nullptr; // Never add work to a moving camera.
+    }
+    if(StillRow<0 && Texture) return Texture.Get();
+    if(auto* Ready=Raster(CachedWidth,CachedHeight,Seconds,Texture.Get(),CachedEpoch,Columns,Export))
+    {
+        Texture=Ready;
+        StillRow=-1;
+        StillColor.Empty();
+        StillLand.Empty();
+        return Ready;
+    }
+    return nullptr;
+}
+
+UTexture2D* FWatchGlobe::Raster(int32 Width,int32 Height,double LightSeconds,UTexture2D* Reuse,
+                                const FString& Epoch,int32 Refine,bool Export)
 {
     if(Width<1 || Height<1) return nullptr;
     if(LightSeconds<0 && Reuse && CachedWidth==Width && CachedHeight==Height && CachedSeconds==LightSeconds &&
         CachedPitch==Pitch && CachedHeading==Heading && CachedWhole==Whole && CachedRange==Range && CachedLookHeight==LookHeight &&
         CachedRadius==Radius && CachedLat==Latitude && CachedLon==Longitude && CachedEpoch==Epoch) return Reuse;
-    CachedWidth=Width; CachedHeight=Height; CachedSeconds=LightSeconds;
-    CachedPitch=Pitch; CachedHeading=Heading; CachedWhole=Whole; CachedRange=Range; CachedLookHeight=LookHeight;
-    CachedRadius=Radius; CachedLat=Latitude; CachedLon=Longitude; CachedEpoch=Epoch;
+    if(!Refine)
+    {
+        CachedWidth=Width; CachedHeight=Height; CachedSeconds=LightSeconds;
+        CachedPitch=Pitch; CachedHeading=Heading; CachedWhole=Whole; CachedRange=Range; CachedLookHeight=LookHeight;
+        CachedRadius=Radius; CachedLat=Latitude; CachedLon=Longitude; CachedEpoch=Epoch;
+    }
     if(!Day.SizeX) Prepare();
-    const int Columns=FMath::Min(Width,1024)*2;
+    const int BaseColumns=FMath::Min(Width,1024)*2;
+    const int BaseRows=int(std::round(double(BaseColumns)*Height/Width));
+    const int Columns=Refine?Refine:BaseColumns;
     const auto Size=FChartRasterSize::Fit(Columns,double(Columns)*Height/Width,2304);
     const int Nx=Size.X, Ny=Size.Y;
     const float P=FMath::DegreesToRadians(float(Latitude)), S=sin(P), C=cos(P);
@@ -237,13 +275,19 @@ UTexture2D* FWatchGlobe::Raster(int32 Width,int32 Height,double LightSeconds,UTe
     // for its baseline. Keep the release camera and artwork identical.
     const bool Baseline=FParse::Param(FCommandLine::Get(),TEXT("WatchLightsFallback"));
     const float PPD=Baseline?0.f:PixelsPerDegree/Footprint;
+    const auto& Relief=WatchWeather::FRelief::Shared();
     const float Coarse=(.19f/3.f)*FMath::SmoothStep(12.f,24.f,PPD);
     const float Fine=(.19f/3.f)*FMath::SmoothStep(36.f,84.f,PPD);
-    TArray<FColor> Map;
+    TArray<FColor> LiveColor;
+    TArray<uint8> LiveLand;
+    auto& Map=Refine?StillColor:LiveColor;
+    auto& Land=Refine?StillLand:LiveLand;
     Map.SetNumUninitialized(Nx*Ny);
-    TArray<uint8> Land;
     if(Chart) Land.SetNumUninitialized(Nx*Ny);
-    ParallelFor(Ny,[&](int J){
+    const int First=Refine?FMath::Max(0,StillRow):0;
+    const int Last=Refine && !Export?FMath::Min(Ny,First+(Ny+7)/8):Ny;
+    ParallelFor(Last-First,[&](int Row){
+        const int J=First+Row;
         const double DY=((J+.5)/Ny-.5)*Height;
         for(int I=0;I<Nx;++I)
         {
@@ -267,7 +311,10 @@ UTexture2D* FWatchGlobe::Raster(int32 Width,int32 Height,double LightSeconds,UTe
                     // A sparse sky, fixed to the raster. Keep it well below
                     // the brightness of the paths and plotted objects.
                     Land[J*Nx+I]=0;
-                    uint32 Star=uint32(I)*0x71437b5dU+uint32(J)*0xac4c1b51U;
+                    // Keep the same stars when the sharper plate appears.
+                    const uint32 StarX=Refine?uint32((I+.5)*BaseColumns/Nx):uint32(I);
+                    const uint32 StarY=Refine?uint32((J+.5)*BaseRows/Ny):uint32(J);
+                    uint32 Star=StarX*0x71437b5dU+StarY*0xac4c1b51U;
                     Star=(Star^(Star>>16))*0x7feb352dU;
                     Star^=Star>>15;
                     const float Light=(Star&2047U)==83U ? (21.f+float((Star>>11)&63U))*(1-Halo) : 0.f;
@@ -293,7 +340,7 @@ UTexture2D* FWatchGlobe::Raster(int32 Width,int32 Height,double LightSeconds,UTe
             else if(Chart?Sun<.05234f:Light<1.f)
             {
                 const float Resolution=(PixelsPerDegree/Footprint)*FMath::Sqrt(FMath::Max(0.f,float(View)*Parallel));
-                City=Lights.Sample(U,V,Resolution)*(Chart?1.f:1.f-Light);
+                City=Chart?Lights.ChartSample(U,V,Resolution):Lights.Sample(U,V,Resolution)*(1.f-Light);
             }
             const float Border=FMath::Min(FMath::Min(Lon-100.f,142.f-Lon),FMath::Min(Lat-1.f,34.f-Lat));
             const float Region=Chart?(1.f-Global)*FMath::SmoothStep(.0f,.8f,Border):(Border>0?1.f:0.f);
@@ -333,10 +380,16 @@ UTexture2D* FWatchGlobe::Raster(int32 Width,int32 Height,double LightSeconds,UTe
             const float Extra=Sun>.02f && Sea<1.f && Coarse>0.f ?
                 (D.W-128.f)*FMath::Lerp(Coarse,Fine,Region)*(1.f-Sea)*
                 FMath::SmoothStep(.02f,.25f,Sun)*FMath::SmoothStep(.05f,.41f,Facing) : 0.f;
-            const auto Surface=Sky.Surface(Facing,Sun,Sea,City/255.f,D.X+Extra,D.Y+Extra,D.Z+Extra);
+            // Resolve broad currents before cloud and forecast coverage.
+            // The land mask and unlit side remain tied to the source atlas.
+            const auto Swell=Sea>0.f && Sun>-.105f && !Baseline ?
+                Relief.SeaState(U,V,PPD*FMath::Sqrt(FMath::Max(0.f,float(View)*Parallel))) :
+                WatchWeather::FRelief::FSwell{};
+            const auto Surface=Sky.Surface(Facing,Sun,Sea,City/255.f,D.X+Extra,D.Y+Extra,D.Z+Extra,Swell);
             Out=FColor(Byte(Surface.R*255.f+10*Grid),Byte(Surface.G*255.f+18*Grid),Byte(Surface.B*255.f+21*Grid));
         }
     });
+    if(Last<Ny) { StillRow=Last; return nullptr; }
     // Edge shading is a separate pass so adjacent jobs never read a
     // partially filled row. One subtle, anti-aliased line per land edge.
     if(Chart) ParallelFor(Ny,[&](int J) {

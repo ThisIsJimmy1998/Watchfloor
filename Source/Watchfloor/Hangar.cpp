@@ -340,10 +340,11 @@ void ACoralHUD::DrawHangar()
         const bool Selected=I==Hangar.Selected;
         Fill(X,Y,Card,82,Selected ? Ink(0x17403f) : Inside(X,Y,Card,82)?Rule:Raised);
         if(Selected) Fill(X,Y,Card,3,Teal);
-        Label(FString(BlueTypes[I].Name).Replace(TEXT(" (Block 40)"),TEXT("")),X+16,Y+15,18,Selected?Teal:Paper,1,0,Card-32);
+        AircraftPin(X+32,Y+41,32,0.,I,3);
+        Label(FString(BlueTypes[I].Name).Replace(TEXT(" (Block 40)"),TEXT("")),X+60,Y+15,18,Selected?Teal:Paper,1,0,Card-74);
         const int32 Count=Hangar.Names[I].Num();
         Label(Count ? FString::Printf(TEXT("%s    × %d"),BlueTypes[I].Category,Count) : TEXT("Not in this exercise"),
-              X+16,Y+48,15,Fog,2,0,Card-32);
+              X+60,Y+48,15,Count?Fog:Gold,2,0,Card-74);
         if(Tap(X,Y,Card,82)) SelectHangar(I);
     }
     if(Hangar.Still) return;

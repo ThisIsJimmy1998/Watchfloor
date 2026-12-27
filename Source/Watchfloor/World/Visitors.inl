@@ -28,6 +28,7 @@ struct FVisitorRig
 };
 #include "VisitorRig.inl"
 #include "Afterburner.inl"
+#include "VisitorHubs.inl"
 
 // Copy only the lens faces from the original baked geometry. Keep the
 // opaque glazing, the M_Solid lighting mask and aircraft occlusion intact.
@@ -102,6 +103,7 @@ struct FVisit
     FJetExhaust Exhaust;
     TWeakObjectPtr<UProceduralMeshComponent> Body, Wing, Legs[3], Rotors[4];
     TArray<FVector2D> Tread;
+    TArray<FRollingHub> Hubs;
     TArray<FVector> Positions, Normals;
     TArray<FProcMeshTangent> Tangents;
     double LastFlaps=0.;
@@ -118,6 +120,7 @@ struct FVisit
         const TCHAR* Suffixes[]={TEXT("_nose"),TEXT("_port"),TEXT("_starboard")};
         for(int32 I=0;I<3;++I) Legs[I]=Attach(Suffixes[I]);
         BindLamps(Legs[0].Get(),Type.Lamps,true);
+        for(auto& Leg:Legs) AttachHubs(Leg.Get(),Hubs);
         if(Legs[1].IsValid())
             if(const auto* Tire=Legs[1]->GetProcMeshSection(0))
                 for(const auto& V:Tire->ProcVertexBuffer)
@@ -141,6 +144,30 @@ struct FVisit
                 Tangents.Add(V.Tangent);
             }
         }
+    }
+
+    // Only the EO view sees through the canopy. Preserve the WFR heat
+    // and radar tones, including on a sensor switch while paused.
+    void Cockpit(wf::Mode Mode)
+    {
+        if(Body->GetNumSections()<=WatchArt::CockpitSlot) return;
+        static const bool Opaque=FParse::Param(FCommandLine::Get(),TEXT("WatchTrafficQA")) &&
+            FParse::Param(FCommandLine::Get(),TEXT("WatchCanopyBaselineQA"));
+        auto* Surface=Body->GetMaterial(0);
+        if(!Opaque && Mode==wf::Mode::EO)
+        {
+            static TWeakObjectPtr<UMaterialInterface> Glass;
+            static bool Missing=false;
+            if(!Missing && !Glass.IsValid())
+            {
+                Glass=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Art/M_Cockpit.M_Cockpit"));
+                if(Glass.IsValid()) Glass->EnsureIsComplete();
+                else Missing=true;
+            }
+            if(Glass.IsValid()) Surface=Glass.Get();
+        }
+        if(Surface && Body->GetMaterial(WatchArt::CockpitSlot)!=Surface)
+            Body->SetMaterial(WatchArt::CockpitSlot,Surface);
     }
 
     void Flaps(double Amount)
@@ -170,6 +197,7 @@ struct FVisit
     {
         Seen=true;
         if(!Body.IsValid()) return;
+        Cockpit(Mode);
         const double Pitch=Row["pitch"].n(),Rad=FMath::DegreesToRadians(Pitch);
         const double Down=FMath::Clamp(Row["gear"].n(),0.,1.), AGL=Row["agl"].n();
         const auto Phase=Row["phase"].s();
@@ -191,7 +219,7 @@ struct FVisit
         {
             auto* Mesh=Legs[I].Get();
             if(!Mesh) continue;
-            Mesh->SetVisibility(Down>.001);
+            if(Mesh->IsVisible()!=(Down>.001)) Mesh->SetVisibility(Down>.001,true);
             if(Down<=.001) continue;
             const FLeg& Leg=Rig->Legs[I];
             const double Slide=1.-FMath::SmoothStep(.06,I?1.:.8,Down);
@@ -201,6 +229,12 @@ struct FVisit
             const FVector Offset=Leg.Pivot+Slide*Leg.Slide+
                 Fold.RotateVector(Axle-Tilt.RotateVector(Axle)-Leg.Pivot);
             Mesh->SetRelativeLocationAndRotation(Offset*100.,Fold*Tilt);
+        }
+        if(Down>.001)
+        {
+            const double Travel=Row["wheelTravel"].n();
+            for(auto& Hub:Hubs) if(Hub.Mesh.IsValid())
+                Hub.Mesh->SetRelativeRotation(FRotator(-FMath::Fmod(Travel*Hub.DegreesPerMetre,360.),0.,0.));
         }
         Flaps(Phase=="final"?Down:Phase=="rollout"?FMath::SmoothStep(12.,43.,Speed):
               Phase=="roll"?.52*FMath::SmoothStep(0.,24.,Speed):Phase=="climb"?.52*Down:0.);
@@ -270,6 +304,8 @@ void Update(FFlightWorld& World,const wf::J& Rows,double Time,wf::Mode Mode)
             auto& Plane=Group->Planes.FindOrAdd(Row["id"].str());
             if(!Plane.Rig) Plane.Create(Root,Rig);
             Plane.Pose(Row,Time,Mode);
+            if(Mode==wf::Mode::EO && Plane.Body.IsValid() && !Plane.Body->bHiddenInGame)
+                World.ShadeAirframe(Type,Row["x"].n(),Row["y"].n(),Row["yaw"].n(),Row["agl"].n(-1.));
             break;
         }
     }

@@ -110,6 +110,11 @@
                                     const float Gain=(1.f+Noise(P[T].X,P[T].Y,18.)*.29f)*
                                         (1.f-.42f*Fringe[T]);
                                     Land.Vertex(P[T],Normal,Hue*Gain,Layer,Matte);
+                                    // Encode signed lane position only on the main surface,
+                                    // after clipping. Negative values below -1 are unused
+                                    // by the crop, rock, verge and apron layers.
+                                    if(!Shoulder && Left==-Half && Right==Half)
+                                        Land.UV.Last().Y=-3.+Temp[0][T].Y/Half;
                                 }
                             }
                             Land.Indices.Append({First,First+Q,First+Q-1});

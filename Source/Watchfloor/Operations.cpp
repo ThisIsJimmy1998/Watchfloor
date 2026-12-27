@@ -64,14 +64,33 @@ void ACoralHUD::ReviewTime(double T)
     if(Rate>0) ResumeRate=Rate;
     Rate=0; Rewinding=false;
     const auto Last=(Pir>=0 && Pir<int(Game.pirs.size()))?Game.pirs[Pir].id:std::string();
+    const auto PreviousB=Compare && ReferenceFrame && ReferenceIndex>=0 && ReferenceIndex<int(Game.shots.size())?
+        Game.shots[ReferenceIndex].id:std::string();
     Game.observing=false;
     Game.review(T);
     if(Game.pirs.empty() || Game.assets.empty()) return;
-    // Drop references to material from later in the watch. The selected frame
-    // might no longer exist, or it might be on order and not yet delivered.
-    PickShot(-1);
-    Work.Sheet=Work.Fixes=Work.Prior=Work.DraftView=wf::J();
-    Work.ImageID.Empty(); Work.ViewingReport.Empty(); Work.Subject.Empty();
+    // Rewind visits this path every tick. Reuse only the exact displayed
+    // exposure in this watch, and recheck delivery independently for B.
+    const auto Held=[this](int I) {
+        return I>=0 && I<int(Game.shots.size()) && WatchLibrary::Delivered(Game.shots[I],Game.now);
+    };
+    const bool Keep=Page==Screen::Image && Picture && Work.Directory==Slot && Held(Shot) &&
+        !Work.ImageID.IsEmpty() && Work.ImageID==Utf(Game.shots[Shot].id);
+    if(!Keep)
+    {
+        PickShot(-1);
+        Work.Sheet=wf::J();
+    }
+    if(!Keep || PreviousB.empty() || !Held(ReferenceIndex) ||
+       PreviousB!=Game.shots[ReferenceIndex].id ||
+       Game.subject(Game.shots[ReferenceIndex].pir)!=Game.subject(Game.shots[Shot].pir))
+    {
+        Compare=false; ReferenceIndex=INDEX_NONE; ReferenceFrame=nullptr;
+        Work.ReferenceInfo=wf::J();
+    }
+    Work.Fixing=false;
+    Work.Fixes=Work.Prior=Work.DraftView=wf::J();
+    Work.ViewingReport.Empty(); Work.Subject.Empty();
     Work.LastFixQuery=Work.DraftTime=-1;
     Pir=FMath::Max(0,Game.target(Last));
     Asset=FMath::Clamp(Asset,0,int(Game.assets.size())-1);
@@ -85,9 +104,11 @@ void ACoralHUD::ReviewTime(double T)
 
 void ACoralHUD::ReturnToLatest()
 {
-    if(!Started || Pending>=0 || Game.now>=Game.highWater) return;
-    ReviewTime(Game.highWater);
-    if(Game.now>=wf::Day) { Page=Screen::End; Rate=0; }
+    if(!Started || Pending>=0) return;
+    // A final +1 m or scrub may already have reached the close while paused.
+    if(Game.now<Game.highWater) ReviewTime(Game.highWater);
+    else if(Game.now<wf::Day) return;
+    if(Game.now>=wf::Day) { Page=Screen::End; Rate=0; Rewinding=false; }
     else Rate=ResumeRate;
 }
 
@@ -198,7 +219,7 @@ void ACoralHUD::DrawLog()
         RefreshChart(true);
         Heading=TEXT("THREAT AND CONDITIONS");
         const auto ChartState=Chart.Data;
-        Add(TEXT("weather"),TEXT("Cloud-free line of sight"),TEXT("METOC    /    ")+Hm(3600*ChartState["hour"].n()),ChartState,Ice);
+        Add(TEXT("weather"),TEXT("Cloud-free line of sight at nadir"),TEXT("METOC    /    ")+Hm(3600*ChartState["hour"].n()),ChartState,Ice);
         for(const auto& P:ChartState["risks"].items())
             Add(P["id"].str(),P["name"].str(),P["id"].str()+TEXT("    /    Six-hour risk"),P,Gold);
         for(const auto& A:Game.state["satellites"].items()) if(A["down"].b())
@@ -290,6 +311,25 @@ void ACoralHUD::DrawLog()
             const float Step=FMath::Min(210.f,Room/3);
             return Button(Title,TextX+At*Step,Controls,Step-8,46,Main?1:0,16);
         };
+        // The global desk and planner share one map. Changing Page alone
+        // leaves the player at a closed panel, without the chosen item.
+        const auto RequirementsList=[&]() {
+            Chart.Expanded=false; Board.Scroll=0; PanelClosed=false; Page=Screen::Desk;
+        };
+        const auto TaskCollector=[&](int Index) {
+            Asset=Index; Orbital=Game.assets[Index].field<0;
+            Chart.Expanded=false; Page=Screen::Plan;
+            if(!Orbital) {
+                Standoff=Game.assets[Index].standoff;
+                if(Game.assets[Index].pir>=0) Pir=Game.assets[Index].pir;
+                OpenBoard(EBoardDialog::Aircraft,-1,Index);
+            } else if(Game.open(Pir)) {
+                OpenBoard(EBoardDialog::Plan,Pir,Index);
+            } else {
+                RequirementsList();
+                Say(TEXT("Choose an open requirement to compare satellite passes."));
+            }
+        };
         if(Ops.Tab==Messages || Ops.Tab==Contacts)
         {
             const FString ID=Data["contact"].str();
@@ -310,11 +350,12 @@ void ACoralHUD::DrawLog()
                     return;
                 }
             }
-            else if(Target>=0 && Act(TEXT("View PIR"),0,true)) { Pir=Target; Page=Screen::Desk; }
+            else if(Target>=0 && Act(TEXT("View PIR"),0,true)) {
+                Chart.Expanded=false; Page=Screen::Desk;
+                OpenBoard(EBoardDialog::Requirement,Target); return;
+            }
             else if(Target<0 && Aircraft>=0 && Act(TEXT("Tasking & Sensors"),0,true)) {
-                Asset=Aircraft; Orbital=Game.assets[Asset].field<0;
-                if(Game.assets[Asset].pir>=0) Pir=Game.assets[Asset].pir;
-                Page=Screen::Plan;
+                TaskCollector(Aircraft); return;
             }
             if(Act(TEXT("Replay from here"),1)) { ReviewTime(Data["t"].n()); return; }
         }
@@ -354,9 +395,7 @@ void ACoralHUD::DrawLog()
                 }
             }
             if(A>=0 && Act(TEXT("Tasking & Sensors"),2)) {
-                Asset=A; Orbital=false; Standoff=Game.assets[A].standoff;
-                if(Game.assets[A].pir>=0) Pir=Game.assets[A].pir;
-                Page=Screen::Plan;
+                TaskCollector(A); return;
             }
         }
         else if(Ops.Tab==Orbits)
@@ -375,8 +414,8 @@ void ACoralHUD::DrawLog()
             }
             Paragraph(Access.IsEmpty()?TEXT("No further access this watch."):Access.TrimEnd());
             Paragraph(Meta["orbit_source"].str());
-            if(A>=0 && Act(TEXT("Tasking & Sensors"),0,true)) { Asset=A; Orbital=true; Page=Screen::Plan; }
-            if(Act(TEXT("Change PIR"),1)) Page=Screen::Desk;
+            if(A>=0 && Act(TEXT("Tasking & Sensors"),0,true)) { TaskCollector(A); return; }
+            if(Act(TEXT("Change PIR"),1)) { RequirementsList(); return; }
         }
         else if(Ops.Tab==Briefing)
         {
@@ -385,24 +424,46 @@ void ACoralHUD::DrawLog()
                 Paragraph(Data["line"].str());
             }
             else Paragraph(Data["text"].str());
-            if(Act(TEXT("PIRs"),0,true)) Page=Screen::Desk;
+            if(Act(TEXT("PIRs"),0,true)) { RequirementsList(); return; }
             if(Ops.Selected+1<Rows.Num() && Act(TEXT("Next briefing"),1)) {
                 Ops.EventID=Rows[++Ops.Selected].ID; Ops.Scroll=0; Ops.Follow=false;
                 Ops.Top=FMath::Max(0,Ops.Selected-Capacity+1);
             }
         }
         else if(Ops.Tab==Conditions && Row.ID==TEXT("weather")) {
-            const auto Wx=Data["weather"];
-            Paragraph(Wx["pattern"].str()+TEXT(".  Winds aloft ")+Wx["wind"].str());
-            FString Table=TEXT("METOC forecast at nadir");
-            for(const auto Hour:Wx["hours"].items()) Table+=TEXT("       ")+Hm(Hour.n()*3600.);
-            for(const auto Sector:Wx["rows"].items()) {
-                Table+=TEXT("\n")+Sector["name"].str();
-                for(const auto Value:Sector["clear"].items()) Table+=FString::Printf(TEXT("       %.0f%%"),100*Value.n());
-                if(Sector["severe"].b()) Table+=TEXT("     Severe convection");
+            // Keep the three valid times and every percentage on the same
+            // column centres, independent of the sector or number of digits.
+            const auto Wx=Data["weather"], Hours=Wx["hours"], Sectors=Wx["rows"];
+            const float GridY=Top+196, HeaderH=41;
+            const float Names=FMath::Clamp(Room*.42f,337.f,420.f);
+            const float Column=(Room-Names)/FMath::Max(1,Hours.count());
+            const float RowH=FMath::Min(52.f,(Controls-GridY-HeaderH-24)/FMath::Max(1,Sectors.count()));
+            auto Centre=[&](int Index) { return TextX+Names+(Index+.5f)*Column; };
+            Label(Wx["pattern"].str()+TEXT("."),TextX,Top+128,16,Paper,0,0,Room);
+            Label(TEXT("Winds aloft"),TextX,Top+157,16,Fog,0);
+            Label(Wx["wind"].str(),TextX+100,Top+157,16,Ice,2,0,Room-342);
+            if(Data["next"].has())
+                Label(TEXT("Next forecast    ")+Hm(Data["next"].n()*3600.),TextX+Room,Top+157,16,Teal,5,2,230);
+            Plate(TextX,GridY,Room,HeaderH,5,Raised);
+            Label(TEXT("Sector"),TextX+15,GridY+10,17,Fog,5);
+            for(int C=0;C<Hours.count();++C)
+                Label(Hm(Hours[C].n()*3600.),Centre(C),GridY+10,17,Ice,2,1,Column-12);
+            for(int I=0;I<Sectors.count();++I)
+            {
+                const auto Sector=Sectors[I];
+                const bool Severe=Sector["severe"].b();
+                const float Y=GridY+HeaderH+I*RowH, Middle=Y+RowH*.5f;
+                if(I%2) Fill(TextX,Y,Room,RowH,Ink(0x112533));
+                Fill(TextX,Y+RowH-1,Room,1,Rule);
+                Label(Sector["name"].str(),TextX+15,Middle-11,17,Paper,5,0,Names-(Severe?169:30));
+                if(Severe) Label(TEXT("Severe convection"),TextX+Names-13,Middle-9,15,Coral,5,2,130);
+                for(int C=0;C<Hours.count();++C)
+                {
+                    const double Clear=Sector["clear"][C].n();
+                    const auto Hue=Clear>.6?Teal:Clear>.3?Gold:Coral;
+                    Label(Num(FMath::RoundToInt32(Clear*100.))+TEXT("%"),Centre(C),Middle-12,20,Hue,5,1,Column-12);
+                }
             }
-            Paragraph(Table);
-            if(Data["next"].has()) Paragraph(TEXT("Next forecast    ")+Hm(Data["next"].n()*3600));
             if(Act(TEXT("Show on map"),0,true)) { Chart.Weather=true; Page=Screen::Desk; }
         }
         else if(Ops.Tab==Conditions && Data["levels"].count()) {
@@ -410,7 +471,10 @@ void ACoralHUD::DrawLog()
             for(const auto Level:Data["levels"].items()) Paragraph(Level["name"].str()+TEXT("     ")+Level["profile"].str()+
                 (Level["p"].has()?FString::Printf(TEXT("      %.1f%%"),Level["p"].n()*100.):TEXT("     Unavailable")));
             const int Target=Game.target(Data["id"].s());
-            if(Target>=0 && Act(TEXT("Tasking & Sensors"),0,true)) {Pir=Target; Page=Screen::Plan;}
+            if(Target>=0 && Act(TEXT("Tasking & Sensors"),0,true)) {
+                Chart.Expanded=false;
+                OpenBoard(EBoardDialog::Plan,Target); return;
+            }
         }
         else if(Ops.Tab==Conditions && Data["down"].b()) {
             Paragraph(Data["why"].str());

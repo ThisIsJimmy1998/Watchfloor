@@ -30,6 +30,17 @@ for n in (1,2):
     assert (right[:,:,1]-right[:,:,0]>35).mean()>.7
     left=region(n,(545,505,780,538))
     assert left.mean()<120 and (left[:,:,1]>150).sum()>55
+    # The unresolved warning must leave a visible exposure control
+    # wherever the shutter still accepts the player's mouse click.
+    shutter=region(n,(1328,832,1576,882))
+    s=size[0]/1600
+    y,x=np.indices(shutter.shape[:2])
+    d=np.hypot((x+.5)/s-29,(y+.5)/s-25)
+    assert (shutter[d<10,1]>170).mean()>.95,(n,'missing shutter disc')
+    assert (shutter[(d>21)&(d<23),1]<110).mean()>.9,(n,'missing shutter well')
+    title=region(n,(1389,836,1528,856))
+    key=region(n,(1535,844,1562,870))
+    assert (title[:,:,1]>150).sum()>90*s*s and (key[:,:,1]>140).sum()>6*s*s,(n,'shutter label or key')
 panel=(1120,94,1560,756)
 assert abs(region(3,panel)-region(4,panel)).mean()>3
 print('Verified both buttons, withdrawal panel, one recall and a surviving aircraft after reload.')

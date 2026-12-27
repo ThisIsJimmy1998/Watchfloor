@@ -18,24 +18,68 @@
     }
     for(double Z:{5.,8.15,11.6,13.43})
         Solid.Block({346.,-327.42,Z},{196.,1.48,.23},Ivory);
+    // The original airfield-terminal.js uses ten chords and eight pairs
+    // of roof lights. Fit them to this shorter hall at the existing crest.
+    // Panel edges share the same chords, including the cast shadow mesh.
+    Solid.Block({346.5,-363.,15.93},{204.,76.,2.26},Color(0xb7b8b3));
+    const auto Vault=[](double U,int32 Chord)
+    {
+        const double Angle=Chord*UE_DOUBLE_PI/10.;
+        return FVector(U,-363.-38.*FMath::Cos(Angle),17.30+1.85*FMath::Sin(Angle));
+    };
+    const FLinearColor Aluminium=Color(0xc7cbc9);
+    const FLinearColor Frost=Color(0xa1b8be);
+    const FLinearColor Frame=Color(0x70797b);
+    for(int32 J=0;J<10;++J)
+    {
+        const bool Light=J==2 || J==3 || J==6 || J==7;
+        for(int32 Bay=0;Bay<8;++Bay)
+        {
+            const double U=257.25+25.5*Bay;
+            auto Sheet=[&](double From,double To,FLinearColor Tint,float Finish)
+            {
+                Solid.Quad(Vault(U+From,J),Vault(U+To,J),
+                           Vault(U+To,J+1),Vault(U+From,J+1),Tint,Paint,Finish);
+            };
+            for(int32 Side:{-1,1})
+            {
+                for(int32 Panel=0;Panel<5;++Panel)
+                {
+                    const double Mid=Side*(2.85+2.2*Panel);
+                    const float Shade=.98f+.18f*Noise(U+Mid,-386.,2.8)+.05f*Noise(U+Mid,J*7.,16.);
+                    Sheet(Mid-1.1,Mid+1.1,Color(0xb9b9b2)*Shade,.61f);
+                }
+            }
+            if(Light)
+            {
+                Sheet(-1.75,-1.55,Frame,.55f);
+                Sheet(-1.55,-.08,Frost,.32f);
+                Sheet(-.08,.08,Aluminium,.45f);
+                Sheet(.08,1.55,Frost,.32f);
+                Sheet(1.55,1.75,Frame,.55f);
+            }
+            else Sheet(-1.75,1.75,Color(0xb9b9b2),.63f);
+        }
+        // Close each end down to the soffit without overlapping the skin.
+        for(int32 Side:{-1,1})
+        {
+            const double U=346.5+Side*102.;
+            const FVector A=Vault(U,Side>0?J+1:J);
+            const FVector B=Vault(U,Side>0?J:J+1);
+            Solid.Quad({A.X,A.Y,17.06},A,B,{B.X,B.Y,17.06},Aluminium,Paint,.62f);
+        }
+    }
+    for(double Y:{-401.,-325.})
+        Solid.Block({346.5,Y,17.18},{204.,.33,.26},Aluminium);
     for(int32 K=0;K<4;++K)
     {
         const double X=270.+51.*K;
         // A continuous slatted sun screen below the high roof casts a
         // deeper shadow on the glazing than a painted strip would.
-        Solid.Block({X,-363.,16.2},{50.6,76.,2.8},Color(0xb7b8b3));
-        Solid.Block({X,-363.,18.3},{14.,51.,1.7},Glass);
         Solid.Block({X,-325.,16.07},{50.9,1.8,1.78},Steel);
         for(int J=0;J<6;++J)
             Solid.Block({X,-323.98,15.27+J*.31},{50.9,.66,.13},Ivory);
         Solid.Block({X,-324.,14.92},{51.,6.6,.22},Bone);
-        for(int J=0;J<25;++J)
-        {
-            const double U=X-24.+2.*J;
-            const float Shade=1.f+.23f*Noise(U,-386.,2.8);
-            Solid.Quad({U-1.,-401.,17.615},{U+1.,-401.,17.615},
-                       {U+1.,-325.,17.615},{U-1.,-325.,17.615},Color(0xb9b9b2)*Shade,Paint,.63f);
-        }
         Solid.Block({X,-314.,5.9},{4.,32.,4.1},Bone);
         Solid.Block({X-4.,-297.,4.9},{10.,6.,6.},Color(0x828887));
         Detail.TerminalBridge(X,K);

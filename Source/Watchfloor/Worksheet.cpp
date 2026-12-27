@@ -59,19 +59,24 @@ bool GroundOffset(const double (&V)[6],double Aspect,FVector2D UV,FVector2D& Out
     return true;
 }
 
+bool ReadFrameView(const FString& File,double (&V)[6])
+{
+    FString Raw;
+    if(!FFileHelper::LoadFileToString(Raw,*(File+TEXT(".view")))) return false;
+    TArray<FString> Fields;
+    Raw.ParseIntoArrayWS(Fields);
+    if(Fields.Num()<6) return false;
+    for(int I=0;I<6;++I)
+        if(!LexTryParseString(V[I],*Fields[I]) || !FMath::IsFinite(V[I])) return false;
+    return true;
+}
+
 // Convert an image pixel on the rendered ground plane back into offsets east
 // and south of the frozen estimate. The view metadata is in metres and degrees.
 bool FramePoint(const FString& File,double Aspect,FVector2D UV,FVector2D& Out)
 {
-    FString Raw;
-    if(!FFileHelper::LoadFileToString(Raw,*(File+TEXT(".view"))) || Aspect<=0) return false;
-    TArray<FString> Fields;
-    Raw.ParseIntoArrayWS(Fields);
     double V[6]{};
-    if(Fields.Num()<6) return false;
-    for(int I=0;I<6;++I)
-        if(!LexTryParseString(V[I],*Fields[I]) || !FMath::IsFinite(V[I])) return false;
-    return GroundOffset(V,Aspect,UV,Out);
+    return ReadFrameView(File,V) && GroundOffset(V,Aspect,UV,Out);
 }
 
 J FramePlace(const J& Ref,const FVector2D& P)
@@ -102,18 +107,57 @@ J FWatchDraft::Payload(const FString& Requirement) const
                 {"limits",Values(Limits)},{"cites",Values(Cited)}});
 }
 
+bool ACoralHUD::ReviewKey(FKey Key) const
+{
+    return !Work.Editor && !Work.Dismissing && !BlockReviewKeys && PlayerOwner->WasInputKeyJustPressed(Key);
+}
+
 bool ACoralHUD::WorksheetInput()
 {
+    // Slate can finish the note before the input tick. Shield that whole
+    // frame, including shortcuts polled later while drawing the image.
+    bool Modified=false;
+    if(Work.Editor || Page==Screen::Image || Page==Screen::Library)
+        for(const auto& Mod:{EKeys::LeftCommand,EKeys::RightCommand,EKeys::LeftControl,EKeys::RightControl,
+                             EKeys::LeftAlt,EKeys::RightAlt})
+            if(PlayerOwner->IsInputKeyDown(Mod) || PlayerOwner->WasInputKeyJustReleased(Mod))
+            { Modified=true; break; }
+    BlockReviewKeys=Modified || Work.Editor.IsValid() || Work.Dismissing;
+    if(Page!=Screen::Image || !Work.Fixing || BlockReviewKeys || MX<0 || MY<0 ||
+       PlayerOwner->WasInputKeyJustPressed(EKeys::LeftMouseButton) ||
+       (!PlayerOwner->IsInputKeyDown(EKeys::LeftMouseButton) &&
+        !PlayerOwner->WasInputKeyJustReleased(EKeys::LeftMouseButton)))
+        Work.FixGesture.Cancel();
     if(Work.Editor.IsValid())
     {
         Click=false;
-        if(PlayerOwner->WasInputKeyJustPressed(EKeys::Escape)) CloseWorksheetEditor(false);
+        if(!Modified && PlayerOwner->WasInputKeyJustPressed(EKeys::Escape)) CloseWorksheetEditor(false);
         return true;
     }
     if(Work.Dismissing) { Work.Dismissing=false; Click=false; return true; }
-    if(Page==Screen::Image && Work.Tone && PlayerOwner->WasInputKeyJustPressed(EKeys::Escape))
-    { Work.Tone=false; Click=false; return true; }
-    if(Page!=Screen::Image) Work.Fixing=false;
+    // A released first click also leaves a draft. Discard it when
+    // leaving the frame without consuming Escape or closing an editor.
+    if(NMarks==1 && (Page!=Screen::Image || (!Work.Tone && !Work.Keys && ReviewKey(EKeys::Escape))))
+    { DrawingRule=false; NMarks=0; }
+    if(Page!=Screen::Image)
+    {
+        Work.Fixing=false;
+        Work.BackToReport=INDEX_NONE;
+        Work.BackToLibrary=false;
+    }
+    else if(ReviewKey(EKeys::Escape))
+    {
+        if(Work.Tone) Work.Tone=false;
+        else if(Work.Keys) Work.Keys=false;
+        else if(Work.Directory==Slot && Work.BackToReport>=0 && Work.BackToReport<int(Game.pirs.size()))
+        { Pir=Work.BackToReport; Page=Screen::Report; }
+        else if(Work.Directory==Slot && Work.BackToLibrary) Page=Screen::Library;
+        else if(Picture) { Page=Screen::Desk; PanelClosed=true; Chart.Expanded=false; }
+        else return false;
+        Work.FixGesture.Cancel();
+        BlockReviewKeys=true; Click=false; Dragging=false;
+        return true;
+    }
     if(Page!=Screen::Feed) Work.LiveFixID.Reset();
     if(!Work.LiveFixID.IsEmpty() && PlayerOwner->WasInputKeyJustPressed(EKeys::Escape))
     { Work.LiveFixID.Reset(); Click=false; return true; }
@@ -169,6 +213,12 @@ void ACoralHUD::EditWorksheet(const FString& Field,const FString& Initial)
                         [
                             SAssignNew(Work.TextInput,SMultiLineEditableTextBox)
                             .Text(FText::FromString(Initial)).MaximumLength(Limit).AutoWrapText(true)
+                            .OnKeyDownHandler_Lambda([Done](const FGeometry&,const FKeyEvent& Event)
+                            {
+                                if(Event.GetKey()==EKeys::Escape && !Event.IsAltDown() &&
+                                   !Event.IsControlDown() && !Event.IsCommandDown()) return Done(false);
+                                return FReply::Unhandled();
+                            })
                             .Font(FCoreStyle::GetDefaultFontStyle("Regular",13))
                             .ForegroundColor(Paper).FocusedForegroundColor(Paper).BackgroundColor(Raised).Padding(12)
                         ]
@@ -263,12 +313,21 @@ void ACoralHUD::SaveChip(int Index)
 
 }
 
-double ACoralHUD::SheetBearing(FVector2D A,FVector2D B,double Aspect)
+void FWatchRulerView::Read(const FString& File)
+{
+    Ready=ReadFrameView(File,Camera) && Camera[0]>0 && Camera[1]>=-90. && Camera[1]<0 &&
+        Camera[2]>0 && Camera[2]<180.;
+}
+
+bool FWatchRulerView::Measure(double Aspect,FVector2D A,FVector2D B,double& Length,double& Bearing) const
 {
     FVector2D P,Q;
-    const FString File=FramePath(Slot,Shot);
-    if(!FramePoint(File,Aspect,A,P) || !FramePoint(File,Aspect,B,Q)) return -1;
-    return FMath::Fmod(FMath::RadiansToDegrees(atan2(Q.X-P.X,P.Y-Q.Y))+360.,360.);
+    if(!Ready || !GroundOffset(Camera,Aspect,A,P) || !GroundOffset(Camera,Aspect,B,Q)) return false;
+    const double Span=(Q-P).Size();
+    if(!FMath::IsFinite(Span) || Span<=0.) return false;
+    Length=Span;
+    Bearing=FMath::Fmod(FMath::RadiansToDegrees(atan2(Q.X-P.X,P.Y-Q.Y))+360.,360.);
+    return true;
 }
 
 void ACoralHUD::WriteLiveFix(const wf::Camera& View,FVector2D UV,double Height)
@@ -328,8 +387,8 @@ void ACoralHUD::SheetText(const FString& Text,float X,float Y,float Width,float 
     {
         if(Inside(X,Y,Width,Height))
         {
-            if(PlayerOwner->WasInputKeyJustPressed(EKeys::MouseScrollUp)) Offset-=3;
-            if(PlayerOwner->WasInputKeyJustPressed(EKeys::MouseScrollDown)) Offset+=3;
+            if(ReviewKey(EKeys::MouseScrollUp)) Offset-=3;
+            if(ReviewKey(EKeys::MouseScrollDown)) Offset+=3;
         }
         if(Button(TEXT("^"),X+Width-26,Y,26,28,0,13)) Offset-=Rows-1;
         if(Button(TEXT("v"),X+Width-26,Y+Height-28,26,28,0,13)) Offset+=Rows-1;
@@ -352,12 +411,22 @@ void ACoralHUD::DrawWorksheet(float X,float Width)
     const int Root=Game.subject(Record.pir);
     if(Root<0) return;
     const auto& Q=Game.pirs[Root];
-    const J Info=Work.Sheet["shot"];
     const FString Subject=Utf(Q.id);
-    Label(TEXT("Image exploitation"),X,100,28,Paper,1);
-    if(Button(Work.Keys?TEXT("Worksheet"):TEXT("Recognition keys"),X+Width-157,98,157,38,Work.Keys?2:0,15))
+    if(Button(Work.Keys?TEXT("Worksheet"):TEXT("Image data & keys"),X+Width-157,98,157,38,Work.Keys?2:0,15))
         Work.Keys=!Work.Keys;
-    Label(Work.ImageID+TEXT("   /   ")+Utf(Game.pirs[Record.pir].id)+TEXT("   /   ")+Utf(Q.title),X,146,15,Teal,2,0,Width);
+    // A moving subject can still be marked from the recognition guide.
+    if(Work.Keys && Game.pirs[Record.pir].moving && ReviewKey(EKeys::F)) Work.Keys=false;
+    // The original comparison inspector changes the displayed facts without
+    // changing the exposure being exploited, measured, fixed or cited.
+    const bool Pair=Work.Keys && Compare && Picture && ReferenceFrame && ReferenceIndex>=0 &&
+        ReferenceIndex<int(Game.shots.size()) && ReferenceIndex!=Shot && Game.shots[ReferenceIndex].available &&
+        Game.subject(Game.shots[ReferenceIndex].pir)==Root;
+    if(!Pair && Work.ReferenceInfo.object()) Work.ReferenceInfo=J();
+    Label(Pair?TEXT("Worksheet for ")+Work.ImageID:TEXT("Image exploitation"),X,100,28,Paper,1,0,Width-170);
+    const FString IDs=(Pair?FString():Work.ImageID+TEXT("  /  "))+Utf(Game.pirs[Record.pir].id);
+    const float TitleStart=TextWidth(IDs,15,2)+17;
+    Label(IDs,X,146,15,Teal,2);
+    Label(Utf(Q.title),X+TitleStart,146,15,Teal,5,0,Width-TitleStart);
     // Wrap the question at a word boundary. Keep the worksheet controls at
     // the same position across exposures, including longer requirements.
     const FString Question=Utf(Q.question);
@@ -377,22 +446,71 @@ void ACoralHUD::DrawWorksheet(float X,float Width)
         Label(Question.Mid(Split+1),X,191,18,Paper,5,0,Width);
     }
     else Label(Question,X,178,18,Paper,5,0,Width);
-    Plate(X,221,Width,30,4,Ink(0x07151f));
-    Label(FString::Printf(TEXT("%.2f m GSD   /   %.0f° EL   /   %.0f%% CLOUD   /   %s"),
-            Info["gsd"].n(),Info["elevation"].n(),100*Info["cloud"].n(),*Q.data["level"].str().ToUpper()),X+10,228,14,Fog,2,0,Width-20);
     if(!Work.Sheet["ok"].b() || !Picture)
     {
         Label(!Picture?TEXT("Missing image file"):Work.Sheet["why"].str(),X,281,18,Gold,1,0,Width);
         return;
     }
+    if(Pair)
+    {
+        const auto& Other=Game.shots[ReferenceIndex];
+        const auto Caption=[&](const TCHAR* Mark,const wf::Shot& Photo) {
+            return FString(Mark)+Utf(Photo.id)+TEXT("   /   ")+Utf(Game.pirs[Photo.pir].id)+
+                TEXT("   /   ")+Utf(wf::name(Photo.camera.mode));
+        };
+        const float Half=(Width-7)*.5f;
+        if(Button(Caption(TEXT("A    "),Record),X,221,Half,37,Work.ReferenceInfo.object()?0:2,15))
+            Work.ReferenceInfo=J();
+        const bool OpenB=Button(Caption(TEXT("B    "),Other),X+Half+7,221,Half,37,Work.ReferenceInfo.object()?2:0,15);
+        // Cycling the reference while paused must refresh its facts, too.
+        if((OpenB || Work.ReferenceInfo.object()) && Work.ReferenceInfo["id"].s()!=Other.id)
+        {
+            const auto Reply=Game.request(obj({{"op","worksheet"},{"imageData",true},{"shot",Other.id},{"t",Game.now}}));
+            if(Reply["ok"].b() && Reply["shot"]["id"].s()==Other.id && Reply["imageData"].object())
+                Work.ReferenceInfo=obj({{"id",Other.id},{"data",Reply["imageData"]}});
+            else { Work.ReferenceInfo=J(); Say(TEXT("Reference data unavailable. Showing A.")); }
+        }
+    }
+    const bool ReadingB=Pair && Work.ReferenceInfo.object();
+    const J Data=ReadingB?Work.ReferenceInfo["data"]:Work.Sheet["imageData"];
+    const FString Aim=Data["aimed"].str();
+    const FString Need=TEXT("Needs ")+Data["required"].str()+TEXT(" imagery");
     if(Work.Keys)
     {
+        const float DY=Pair?46.f:0.f;
+        Plate(X,221+DY,Width,152,5,Ink(0x07151f));
+        Label(Data["sensor"].str(),X+12,230+DY,16,Teal,1,0,Width-207);
+        Label(Need,X+Width-12,231+DY,15,Paper,0,2,173);
+        Fill(X+12,257+DY,Width-24,1,Rule);
+        auto Fact=[&](int Col,int Row,const TCHAR* Name,const FString& Value)
+        {
+            const float L=X+12+Col*241, Y=265+DY+Row*26;
+            Label(Name,L,Y,15,Fog,0);
+            Label(Value,L+221,Y,15,Paper,2,2,211-TextWidth(Name,15,0));
+        };
+        Fact(0,0,TEXT("GSD"),Data["gsd"].str()+TEXT("  ")+Data["tier"].str());
+        Fact(1,0,TEXT("NIIRS"),Data["niirs"].str());
+        Fact(0,1,TEXT("Elevation"),Data["elevation"].str());
+        Fact(1,1,TEXT("Azimuth"),Data["azimuth"].str());
+        Fact(0,2,TEXT("Slant"),Data["slant"].str());
+        Fact(1,2,TEXT("Cloud"),Data["cloud"].str());
+        if(Data["sun"].has()) Fact(0,3,TEXT("Sun"),Data["sun"].str());
+        else if(Data["track"].has()) Fact(0,3,TEXT("Track up"),Data["track"].str());
+        else Fact(0,3,TEXT("Taken"),Clock(ReadingB?Game.shots[ReferenceIndex].time:Record.time));
+        if(!Aim.IsEmpty()) Fact(1,3,TEXT("Aim"),Aim);
+        else Fact(1,3,TEXT("Task"),Q.data["level"].str());
+        Label(TEXT("Recognition keys"),X,389+DY,18,Paper,1);
         FString Guide=Work.Sheet["place"].str()+TEXT("\n\n");
-        for(const auto& Key:Work.Sheet["keys"].items()) Guide+=Key[0].str().ToUpper()+TEXT("\n")+Key[1].str()+TEXT("\n\n");
-        SheetText(Guide,X,265,Width,H-439,Work.KeysOffset);
+        Guide+=TEXT("Measure a hull before you name it. Imaging radar shows size, outline and layout, never colour or markings.\n\n");
+        for(const auto& Entry:Work.Sheet["keys"].items()) Guide+=Entry[0].str().ToUpper()+TEXT("\n")+Entry[1].str()+TEXT("\n\n");
+        SheetText(Guide,X,420+DY,Width,H-594-DY,Work.KeysOffset);
         if(Button(TEXT("Back to observations"),X,H-155,Width,45,2)) Work.Keys=false;
         return;
     }
+    Plate(X,221,Width,30,4,Ink(0x07151f));
+    const FString Cloud=Data["sun"].has()?Data["cloud"].str()+TEXT(" CLOUD"):TEXT("CLOUD N/A");
+    Label(Data["gsd"].str()+TEXT(" GSD  /  ")+Data["elevation"].str()+TEXT(" EL  /  ")+Cloud+
+          TEXT("  /  ")+Q.data["level"].str().ToUpper(),X+10,228,14,Fog,2,0,Width-20);
     auto& Finding=Work.Findings.FindOrAdd(Work.ImageID);
     const auto Rows=Work.Sheet["observables"].items();
     if(Rows.IsEmpty()) { Label(TEXT("No worksheet for this exposure."),X,281,17,Gold); return; }
@@ -415,7 +533,9 @@ void ACoralHUD::DrawWorksheet(float X,float Width)
     const J Item=Rows[Work.Observation];
     const FString Key=Item["id"].str(), Part=Work.Sheet["parts"][Item["part"].str()].str();
     Label(Item["prompt"].str(),X,323,18,Paper,1,0,Width);
-    Label((Part.IsEmpty()?FString():Part.ToUpper()+TEXT("   /   "))+Item["level"].str().ToUpper(),X,351,13,Fog,2,0,Width);
+    Label((Part.IsEmpty()?FString():Part.ToUpper()+TEXT("   /   "))+Item["level"].str().ToUpper(),X,351,14,Fog,2,0,Width-196);
+    if(Aim.IsEmpty()) Label(Need,X+Width,350,15,Fog,0,2,185);
+    else Label(TEXT("Aim  ·  ")+Aim,X+Width,350,15,Part==Aim?Teal:Gold,5,2,185);
     auto Options=Item["options"].items();
     Options.Add(Work.Sheet["undetermined"]);
     const int Cols=Options.Num()>5?2:1;
@@ -430,7 +550,16 @@ void ACoralHUD::DrawWorksheet(float X,float Width)
         Plate(Left+1,Top+1,Step-9,36,4,Chosen?Ink(0x103734):Over?Ink(0x204457):Raised);
         Ring(Left+19,Top+19,6.5f,Chosen?Teal:Over?Paper:Fog,1.4f);
         if(Chosen) Disc(Left+19,Top+19,3.4f,Teal);
-        Label(Value,Left+36,Top+9,16,Chosen?Teal:Paper,Chosen?5:0,0,Step-55);
+        // Keep the complete undetermined choice readable in the two-column
+        // course/speed lists without changing answer text or the hit region.
+        const int BreakAt=Cols>1 && TextWidth(Value,16,5)>Step-55 ?
+            Value.Find(TEXT(" "),ESearchCase::CaseSensitive,ESearchDir::FromStart,Value.Len()/2):INDEX_NONE;
+        if(BreakAt>0)
+        {
+            Label(Value.Left(BreakAt),Left+36,Top+2,14,Chosen?Teal:Paper,Chosen?5:0,0,Step-55);
+            Label(Value.Mid(BreakAt+1),Left+36,Top+19,14,Chosen?Teal:Paper,Chosen?5:0,0,Step-55);
+        }
+        else Label(Value,Left+36,Top+9,16,Chosen?Teal:Paper,Chosen?5:0,0,Step-55);
         if(Tap(Left,Top,Step-7,38))
         {
             Finding.Answers.Add(Key,Value);
@@ -455,8 +584,8 @@ void ACoralHUD::DrawWorksheet(float X,float Width)
         J Fix;
         for(auto F:Work.Fixes["fixes"].items()) if(F["shot"].str()==Work.ImageID) Fix=F;
         if(Button(Work.Fixing?TEXT("Cancel"):TEXT("Mark fix    F"),X,666,125,38,Work.Fixing?2:0) ||
-           (!Work.Editor && PlayerOwner->WasInputKeyJustPressed(EKeys::F)))
-        { Work.Fixing=!Work.Fixing; Measuring=false; NMarks=0; }
+           ReviewKey(EKeys::F))
+        { Work.Fixing=!Work.Fixing; Work.Tone=false; Measuring=DrawingRule=false; NMarks=0; }
         if(Fix.has())
         {
             if(Button(TEXT("Withdraw fix"),X+132,666,107,38,0,15))
@@ -526,10 +655,11 @@ void ACoralHUD::DrawReport()
     Label(TEXT("LTIOV   ")+Clock(Q.deadline)+TEXT("     /     ")+Q.data["level"].str().ToUpper(),X,177,14,Gold,2);
     const auto Payload=Draft.Payload(Subject);
     const bool Replay=Game.now<Game.highWater;
-    const FString Version=Payload.dump()+(Replay?TEXT(" past"):TEXT(" live"));
+    // A commercial release may fall between two ticks of the draft clock.
+    const FString Version=Payload.dump()+(Replay?TEXT(" past "):TEXT(" live "))+Num(int(Q.data["held"].n()));
     if(Version!=Work.LastDraft || floor(Game.now)!=Work.DraftTime)
     {
-        Work.DraftView=Game.request(obj({{"op","draft"},{"draft",Payload},{"t",Game.now},{"replay",Replay}}));
+        Work.DraftView=Game.request(obj({{"op","draft"},{"sources",true},{"draft",Payload},{"t",Game.now},{"replay",Replay}}));
         // A rewind can hide a future capture or put an image back on
         // order. Keep the evidence list and the preview on the same clock.
         if(Work.DraftView["ok"].b() && Work.DraftView["cites"].has())
@@ -540,6 +670,7 @@ void ACoralHUD::DrawReport()
         Work.DraftTime=floor(Game.now); Work.LastDraft=Version;
     }
     const auto& Form=Work.DraftView;
+    J SourcePreview;
     const bool Report=Draft.Action==TEXT("DISSEMINATE") || Draft.Action==TEXT("QUALIFY");
     auto Choice=[&](const TCHAR* Caption,const TCHAR* Value,FString& Selection,float Left,float Top,float Size,float Height=42)
     {
@@ -561,7 +692,18 @@ void ACoralHUD::DrawReport()
             TArray<int> Index;
             for(int I=int(Game.shots.size())-1;I>=0;--I) if(Game.subject(Game.shots[I].pir)==Root) Index.Add(I);
             Work.CiteOffset=FMath::Clamp(Work.CiteOffset,0,FMath::Max(0,Index.Num()-5));
-            Label(Num(Draft.Cited.Num())+TEXT(" CITED     /     ")+Num(Index.Num())+TEXT(" EXPOSURES"),X,367,14,Teal,2);
+            // Orders stay in their existing slots. Count only held exposures
+            // on each part of the question, as the original source desk did.
+            const auto Groups=Form["sources"]["groups"];
+            const float CountWidth=Width-(Index.Num()>5?184.f:0.f);
+            for(int I=0;I<Groups.count();++I)
+            {
+                const auto Group=Groups[I];
+                const float Y=Groups.count()>1?352.f+I*20.f:363.f;
+                const FString Name=Groups.count()>1?Group["id"].str()+TEXT("   ")+Group["name"].str():Group["name"].str();
+                Label(Name,X,Y,15,Paper,5,0,CountWidth-241);
+                Label(Group["count"].str(),X+CountWidth,Y,14,Teal,2,2,232);
+            }
             if(Index.Num()>5)
             {
                 if(Button(TEXT("Earlier"),X+Width-172,357,82,32)) Work.CiteOffset+=5;
@@ -571,7 +713,7 @@ void ACoralHUD::DrawReport()
             if(Index.IsEmpty())
             {
                 Label(TEXT("No imagery held."),X,425,19,Paper,1);
-                if(Button(TEXT("Tasking & Sensors"),X,477,180,43)) Page=Screen::Plan;
+                if(Button(TEXT("Tasking & Sensors"),X,477,180,43)) { Page=Screen::Plan; PanelClosed=false; Chart.Expanded=false; Board.Scroll=0; }
             }
             for(int I=0;I<5 && Index.IsValidIndex(Work.CiteOffset+I);++I)
             {
@@ -580,17 +722,32 @@ void ACoralHUD::DrawReport()
                 const FString ID=Utf(Photo.id);
                 const float Y=398+I*50;
                 const bool Cited=Draft.Cited.Contains(ID);
-                Fill(X,Y,Width,46,Panel);
-                Label(ID+TEXT("   ")+Utf(Game.pirs[Photo.pir].id)+TEXT("   ")+Clock(Photo.time)+TEXT("   ")+
-                      Utf(Game.assets[Photo.asset].id)+TEXT("  ")+Utf(wf::name(Photo.camera.mode)),X+11,Y+13,15,Paper,2,0,Width-222);
+                const auto Entry=Photo.available?Form["sources"]["rows"][ID]:J();
+                const bool Inspect=Entry.object() && Work.ViewingReport.IsEmpty() &&
+                    !Work.Editor && Inside(X,Y,Width-207,46);
+                if(Inspect) SourcePreview=Entry;
+                Fill(X,Y,Width,46,Inspect?Raised:Panel);
+                if(Cited || Inspect) Fill(X,Y+3,2,40,Teal);
+                FString Line=ID+TEXT("  ")+Utf(Game.pirs[Photo.pir].id)+TEXT("  ")+Clock(Photo.time)+TEXT("  ")+
+                    Utf(Game.assets[Photo.asset].id)+TEXT("  ")+Utf(wf::name(Photo.camera.mode));
+                if(Entry.object()) Line+=FString::Printf(TEXT("   %.2f m GSD"),Photo.camera.gsd);
+                Label(Line,X+11,Y+(Entry.object()?4:13),14,Paper,2,0,Width-222);
                 if(!Photo.available)
                 {
-                    Label(Photo.data["bumped"].b()?TEXT("Preempted"):TEXT("Due ")+Clock(Photo.data["availableAt"].n()),X+Width-9,Y+12,16,Gold,0,2);
+                    Label(Photo.data["bumped"].b()?TEXT("Preempted"):TEXT("Due ")+Form["sources"]["due"][ID].str(Clock(Photo.data["availableAt"].n())),X+Width-9,Y+12,16,Gold,0,2);
                     continue;
                 }
                 const bool Ready=Photo.data["exploited"].b();
+                if(Entry.object())
+                {
+                    const auto Note=Entry["note"].str();
+                    FString Detail=OneLine(Note.IsEmpty()?Entry["finding"].str():Note);
+                    const int Capacity=int((Width-242)/8.5f);
+                    if(Detail.Len()>Capacity) Detail=Detail.Left(Capacity)+TEXT("…");
+                    Label(Detail,X+11,Y+24,14,Inspect?Teal:Fog,0,0,Width-222);
+                }
                 if(Button(Ready?TEXT("Review"):TEXT("Exploit"),X+Width-202,Y+3,96,40))
-                { PickShot(Idx); Page=Screen::Image; return; }
+                { Work.BackToReport=Root; PickShot(Idx); Page=Screen::Image; return; }
                 if(Ready && Button(Cited?TEXT("Cited"):TEXT("Cite"),X+Width-100,Y+3,97,40,Cited?2:0)) Toggle(Draft.Cited,ID);
             }
         }
@@ -697,7 +854,18 @@ void ACoralHUD::DrawReport()
         Work.ViewingReport.Reset(); Work.Tab=1; Work.Scroll=0; Work.DraftTime=-1;
         return;
     }
-    if(Work.ViewingReport.IsEmpty() || Filed.IsEmpty())
+    if(SourcePreview.object() && Work.ViewingReport.IsEmpty())
+    {
+        // Hover the source text to read it without opening a frame or
+        // changing the scroll position, citations or filed report.
+        Label(TEXT("SOURCE DETAILS"),W-32,110,14,Teal,2,2);
+        Label(TEXT("Imagery and source"),Right,164,19,Teal,5);
+        int TopLine=0;
+        SheetText(SourcePreview["source"].str(),Right,201,Span,105,TopLine);
+        Label(TEXT("Recorded observations"),Right,310,19,Teal,5);
+        SheetText(OneLine(SourcePreview["finding"].str()),Right,348,Span,H-464,TopLine);
+    }
+    else if(Work.ViewingReport.IsEmpty() || Filed.IsEmpty())
     {
         Label(MayRetry?TEXT("CHECK DELIVERY"):TEXT("LIVE PREVIEW"),W-32,110,14,MayRetry?Gold:Teal,2,2);
         SheetText(Form["text"].str(),Right,161,Span,H-287,Work.Scroll);

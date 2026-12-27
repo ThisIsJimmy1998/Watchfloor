@@ -26,6 +26,8 @@ Pixel spacing of the output describes the renderer’s sampling grid. In particu
 
 ## Check or regenerate
 
+For Subi alone, run `python Tools/Geography/coastal_survey.py --subi-only` with the original local geography tiles in `Saved/GeoInputs/watchfloor/web/assets/geo`. Import `Saved/Survey/T_Subi.jpg` using `Tools/Art/import_survey.py`. This reuses the existing RGB texture and material. The old cloud filter left patches of open-sea colour in the lagoon. Because the archived tiles lack a cloud mask, the converter infers likely gaps from connected dark areas inside the lagoon and interpolates nearby colours. It protects the shelf, entrance and shore. These estimates affect display colour only. Subi has no HHU24 depth layer.
+
 For a clean checkout with NumPy and Pillow installed, run `python Tests/survey.py`. This checks the delivered terrain, canopy masks, shared patch edges, heights at reference points, material assignments and scene order. With source images available it also verifies their registration, depth channels and Unreal import hashes. The optional `--dem` argument independently projects and compares the interiors of all 7,000 detailed cells.
 
 Rebuilding the assets requires the earlier revision in Git history. The following commands run from the project root. Allow several GB of scratch space. The source scripts operate offline once the public datasets are cached.
@@ -50,6 +52,7 @@ ph=/private/tmp/wf_ph_data
 python Tools/Geography/terrain.py --geo "$geo"
 python Tools/Geography/infill.py --bake
 python Tools/Geography/locations.py --geo "$geo"
+python Tools/Geography/batanes.py --geo "$geo"
 python Tools/Geography/survey.py
 python Tools/Geography/guam.py --dem "$elev/andersen.tif" --colour "$laser/andersen.tif"
 python Tools/Geography/canopy.py --source "$ph"
@@ -85,6 +88,10 @@ The Philippines grids use observations from several dates. The Basa channel foll
 ### Comparing the coastline
 
 Open [CoastalViews.kml](../../Review/CoastalViews.kml) and expand **Watchfloor coastal review** in Temporary Places. It includes Fiery Cross Reef, the Yulin coast, Scarborough Shoal, Subi Reef, Batanes and Yalong Bay. It uses the same local origins and headings as the scenery generator. The bookmarks exclude game activity. The Bashi Channel exercise also uses three fictional outcrops, so its background cannot be matched exactly in Earth.
+
+In the coastal inspection, press **5** to see both ends of Batan clear of the controls. The short side of the default view spans 20.28 km at sea level. One zoom step returns to a 15.6 km span. The three islands to the southwest use 36 m background relief and colours sampled from the local tiles. They have no modeled buildings or fine surf. The 27 m Batan grid and Basco scenery retain their original detail.
+
+Run `python Tests/validate_batanes.py` to check the grid and framing. Add `--geo "$geo"` to compare against the original elevation, colour and shoreline data, or `--menu /path/to/MenuRun` to inspect the 1600 × 900 player capture of view 37. Run `python Tools/Geography/compare.py` after changing bookmarks in a checkout with the Review directory.
 
 Compare the shapes of the lagoons, the slope of the land and the transition from shallows to open water. Imagery dates, glare, cloud, tidal state and stitching can change the apparent shoreline. The inspection is a visual check. The game retains its own elevation grids, water depths, imagery and modeled detail.
 

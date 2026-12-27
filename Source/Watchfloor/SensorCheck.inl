@@ -18,6 +18,21 @@ void ACoralHUD::RunSensorCheck()
     if(FScreenshotRequest::IsScreenshotRequested()) return;
     if(++PreviewFrame==1) ++PreviewStep;
     const int N=PreviewStep;
+    if(FParse::Param(FCommandLine::Get(),TEXT("WatchSteeringQA")))
+    {
+#include "SteeringCheck.inl"
+        return;
+    }
+    if(FParse::Param(FCommandLine::Get(),TEXT("WatchDuskQA")))
+    {
+#include "DuskCheck.inl"
+        return;
+    }
+    if(FParse::Param(FCommandLine::Get(),TEXT("WatchAirContactQA")))
+    {
+#include "AirBriefCheck.inl"
+        return;
+    }
     struct FControl { FKey Key; float X=-1,Y=-1; };
     const FControl Inputs[]={
         {Keys::Invalid}, {Keys::I}, {Keys::B},                // 01–03 radar, details and scale

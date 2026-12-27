@@ -12,6 +12,7 @@
 using namespace DeskInk;
 
 #include "CueProjection.h"
+#include "SensorSteering.h"
 #include "MovingCue.inl"
 #include "FeedControls.inl"
 #include "FeedOrders.inl"
@@ -35,6 +36,7 @@ void ACoralHUD::ChangeSight(bool Return)
     Work.LiveFixID.Reset();
     if(ViewingAhead) Game.returnToCue();
     else if(!Exit) Game.lookAhead(Asset,false);
+    else Game.refreshView(); // Re-read the centred cue even with the watch paused.
     ViewingAhead=!Exit && Game.camera(Asset).freeLook;
     if(WasFree!=ViewingAhead) FrameAge=0;
 }
@@ -83,6 +85,41 @@ void ACoralHUD::OpenSensor(int Index)
     Game.select(Pir,Asset); Game.refresh();
 }
 
+// Fiery Cross shares fixed pads between two cues. Concealment can
+// replace the neighbouring radar stations with tarps without changing
+// the fighter roster or its own mask. The first row distinguishes all
+// four authored pad layouts. Ignore moving parts and nearby traffic.
+static FString ReefPadLayout(const wf::Camera& C)
+{
+    // Looking away makes the lens neutral. The TEL layout and its
+    // concealed substitute both have four rows, even across expiry.
+    if(C.site==0 && C.key=="RADARS") return C.data["objects"][0]["kind"].str();
+    if(C.site==0 && C.key=="FIGHTERS")
+        for(const auto& Other:C.data["neighbors"].items())
+            if(Other["scene"].s()=="RADARS") return Other["objects"][0]["kind"].str();
+    return {};
+}
+
+bool ACoralHUD::SiteSettled(const wf::Camera& C) const
+{
+    // A fresh shutter read can cross a mask boundary before PointCamera.
+    return FrameAge>=4 && Scene==C.site+3 && Population==C.count && ReefPads==ReefPadLayout(C);
+}
+
+// The evidence projector uses aircraft track for airborne radar and
+// geographic north for orbital products. Use the same axes for wheel
+// anchoring, the live picture and its saved ground calibration.
+static bool TrackUp(const wf::Camera& C,bool Orbital)
+{
+    return !Orbital && (C.mode==wf::Mode::SAR || C.mode==wf::Mode::ISAR)
+        && C.data["radarTrack"].has();
+}
+
+static double PlanBearing(const wf::Camera& C,bool Orbital)
+{
+    return TrackUp(C,Orbital)?C.data["radarTrack"].n():0.;
+}
+
 void ACoralHUD::PointCamera(const wf::Camera& C)
 {
     const int NextScene=C.field>=0?C.field:C.site+3;
@@ -93,29 +130,38 @@ void ACoralHUD::PointCamera(const wf::Camera& C)
         !C.data["orbitalPreview"]["regional"].b())
         Subject+=FString::Printf(TEXT("-%s-%lld-%lld"),*C.data["part"].str(),
             FMath::RoundToInt(C.data["dx"].n()),FMath::RoundToInt(C.data["dz"].n()));
-    if(Scene!=NextScene || Population!=C.count || SubjectKey!=Subject)
+    const FString NextPads=ReefPadLayout(C);
+    if(Scene!=NextScene || Population!=C.count || SubjectKey!=Subject || ReefPads!=NextPads)
     {
         Landscape.Build(GetWorld(),NextScene);
         if(C.site>=0) CoralSites::Populate(Landscape,C);
         if(Scene!=NextScene || SubjectKey!=Subject) ResetLens();
+        // Replacing only the far pads must preserve the user's pan and zoom.
+        ReefPads=NextPads;
         SubjectKey=Subject; Scene=NextScene; Population=C.count; FrameAge=0;
         UE_LOG(LogTemp,Display,TEXT("Watchfloor live scene %d at %.3f"),Scene,Game.now);
     }
-    if(C.site>=0) CoralSites::Animate(Landscape,C);
+    if(C.site>=0) CoralSites::Animate(Landscape,C,!SmokeQA || PreviewStep==5 || PreviewStep%2==0);
     if(C.orbitalPreview && C.data["orbitalPreview"]["regional"].b())
         Globe.OrbitGround(Landscape.Root(),C.data["lat"].n(),C.data["lon"].n(),C.span);
     // Paired control images hide one scenery layer in the QA view only.
     if(C.field>=0) WatchVisitors::Update(Landscape,TrafficMask==1?wf::J():C.data["visitors"],Game.now,C.mode);
-    WatchFlyby::Update(Landscape,TrafficMask==2?wf::J():C.data["redAir"],Game.now,
-        C.field>=0?0.:CoralSites::Heading(C.site));
     ++FrameAge;
     const float Local=FMath::Fmod(float(Game.now)+(C.field==2?10:8)*3600.f,86400.f);
     const bool Radar=C.mode==wf::Mode::SAR || C.mode==wf::Mode::ISAR;
     // Radar illumination represents an active imaging source, independent of sunlight.
-    Landscape.Update(Radar?29700:Local,Radar?.04f:C.site>=0?float(C.cloud):float(C.data["fieldWeather"].n(.16)),
+    const auto Moon=C.data["moon"];
+    const double Compass=C.field>=0?Game.fields[C.field].heading:CoralSites::Heading(C.site);
+    const bool Natural=C.mode==wf::Mode::EO && (C.field>=0 || C.freeLook) &&
+        Moon.object() && C.data["solar"]["elevation"].has();
+    const FNavigationLight Lunar=Natural?FNavigationLight{Moon["altitude"].n(-100.),
+        Moon["azimuth"].n()-Compass,Moon["lit"].n()}:FNavigationLight{};
+    // Turning the free camera must not change sunlight over the entire scene.
+    const float SceneCloud=C.freeLook?float(C.data["navigationCloud"].n(C.cloud)):
+        C.site>=0?float(C.cloud):float(C.data["fieldWeather"].n(.16));
+    Landscape.Update(Radar?29700:Local,Radar?.04f:SceneCloud,
         Radar?100.:C.data["solar"]["elevation"].n(100.),
-        C.data["solar"]["azimuth"].n()- (C.field>=0?Game.fields[C.field].heading:CoralSites::Heading(C.site)),
-        C.freeLook,C.mode==wf::Mode::EO);
+        C.data["solar"]["azimuth"].n()-Compass,C.freeLook,C.mode==wf::Mode::EO,Lunar);
     if(C.freeLook && C.site>=0)
     {
         const auto SkyDeck=C.data["deck"];
@@ -133,6 +179,7 @@ void ACoralHUD::PointCamera(const wf::Camera& C)
         const bool Departing=Lift>=0. && Game.now>=Lift && Game.now-Lift<wf::LaunchSeconds;
         Location={C.along,C.lateral,C.height+(Departing?0.:Ground)};
         UpdateBlueCollectors(C,Location);
+        Landscape.FinishRampShade();
         HeightAGL=Location.Z-Ground;
         const bool Rolling=Game.assets[Asset].phase==wf::Phase::Roll;
         const double T=Game.now;
@@ -160,12 +207,12 @@ void ACoralHUD::PointCamera(const wf::Camera& C)
         // propagated collector bearing. The local range avoids rendering the
         // entire atmosphere and keeps floating-point precision at the target.
         const bool PlanView=Orbital || Radar;
-        Yaw=(PlanView?0.:C.azimuth+180.)-CoralSites::Heading(C.site);
+        Yaw=(PlanView?PlanBearing(C,Orbital):C.azimuth+180.)-CoralSites::Heading(C.site);
         if(PlanView) Pitch=-89.99;
         FocusX=C.data["panX"].n(); FocusZ=C.data["panZ"].n();
         const double Angle=FMath::DegreesToRadians(CoralSites::Heading(C.site));
         const FVector Centre(FocusX*sin(Angle)-FocusZ*cos(Angle),FocusX*cos(Angle)+FocusZ*sin(Angle),0);
-        SensorRange=FMath::Clamp(C.span*(PlanView?2.2:1.14),550.,15000.);
+        SensorRange=WatchLens::SiteRange(C.span,PlanView);
         Location=Centre-FRotator(Pitch,Yaw,0).Vector()*SensorRange;
         if(C.pir>=0 && !C.orbitalPreview) Pir=C.pir;
     }
@@ -187,11 +234,10 @@ void ACoralHUD::PointCamera(const wf::Camera& C)
     }
     Camera->SetActorLocationAndRotation(Location*100,FRotator(LookEl,Yaw+Bias,Bank));
     auto* Lens=Camera->GetCameraComponent();
-    // The live span, measurement rays and saved calibration all specify
-    // horizontal FOV. Preserve that width on a non-16:9 viewport too.
-    const bool UseHorizontalFOV=Overview || C.freeLook || C.site>=0;
-    Lens->bOverrideAspectRatioAxisConstraint=UseHorizontalFOV;
-    if(UseHorizontalFOV) Lens->SetAspectRatioAxisConstraint(AspectRatio_MaintainXFOV);
+    // Every live lens specifies the horizontal angle, including the
+    // waiting pad, traffic follow and the common takeoff camera.
+    Lens->bOverrideAspectRatioAxisConstraint=true;
+    Lens->SetAspectRatioAxisConstraint(AspectRatio_MaintainXFOV);
     RasterFOV=LookFOV; Lens->SetFieldOfView(LookFOV);
     // Show the physical angle for collection. The renderer uses a shorter
     // local range to maintain depth precision.
@@ -201,6 +247,17 @@ void ACoralHUD::PointCamera(const wf::Camera& C)
     const float Twilight=FMath::Min(Local/3600.f-6.f,18.f-Local/3600.f);
     const float Gain=2.f*(1-FMath::SmoothStep(0.f,1.3f,Twilight));
     PP.AutoExposureBias=Radar?-.30f:C.night?(C.mode==wf::Mode::IR?4.5f:1.8f):Gain+(C.field>=0?-.10f:-.73f);
+    const double LightAngle=C.data["solar"]["elevation"].n(45.);
+    // Use the final physical lens angle and camera transform, including
+    // this frame's heading lock and gimbal motion. Never light evidence.
+    static const bool NoGlows=FParse::Param(FCommandLine::Get(),TEXT("WatchTrafficQA")) &&
+        FParse::Param(FCommandLine::Get(),TEXT("WatchPatrolBaselineQA"));
+    const bool Navigation=!NoGlows && C.mode==wf::Mode::EO && !C.canCapture && (C.field>=0 || C.freeLook);
+    const double Focal=Navigation && RasterFOV>0.?.5*Game.width/FMath::Tan(FMath::DegreesToRadians(.5*RasterFOV)):0.;
+    WatchFlyby::Update(Landscape,TrafficMask==2?wf::J():C.data["redAir"],Game.now,
+        C.field>=0?0.:CoralSites::Heading(C.site),Camera->GetActorTransform(),Focal,Game.height,{LightAngle,SceneCloud});
+    if(Natural) PP.AutoExposureBias=float(FNavigationLight::Gain(LightAngle,C.field>=0)
+        +.68*FNavigationLight::Twilight(LightAngle));
     if(C.site>=0 && C.mode==wf::Mode::EO && !C.freeLook)
     {
         // The low-light flag is a collection rule. A camera's automatic
@@ -213,21 +270,25 @@ void ACoralHUD::PointCamera(const wf::Camera& C)
     }
     PP.bOverride_AutoExposureApplyPhysicalCameraExposure=true;
     PP.AutoExposureApplyPhysicalCameraExposure=false;
-    const bool DayOptical=C.mode==wf::Mode::EO && !C.night;
-    PP.bOverride_BloomIntensity=true; PP.BloomIntensity=Radar?0:DayOptical?.15f:.23f;
-    PP.bOverride_VignetteIntensity=true; PP.VignetteIntensity=DayOptical?.11f:.24f;
+    const bool Optical=C.mode==wf::Mode::EO;
+    const float Sunlit=Natural?float(FNavigationLight::Day(LightAngle)):C.night?0.f:1.f;
+    const float DayOptical=Optical?Sunlit:0.f;
+    PP.bOverride_BloomIntensity=true; PP.BloomIntensity=Radar?0:FMath::Lerp(.23f,.15f,DayOptical);
+    PP.bOverride_VignetteIntensity=true; PP.VignetteIntensity=FMath::Lerp(.24f,.11f,DayOptical);
     PP.bOverride_MotionBlurAmount=true; PP.MotionBlurAmount=Rate==1 && C.field>=0?.14f:0;
     PP.bOverride_MotionBlurMax=true; PP.MotionBlurMax=1.2f;
-    PP.bOverride_FilmGrainIntensity=true; PP.FilmGrainIntensity=Radar?.45f:C.night?.29f:DayOptical?.025f:.11f;
-    PP.bOverride_ColorSaturation=true; PP.ColorSaturation=FVector4(1,1,1,DayOptical?.99:C.mode==wf::Mode::EO?.89:Optics?1.:0.);
+    PP.bOverride_FilmGrainIntensity=true; PP.FilmGrainIntensity=Radar?.45f:FMath::Lerp(.29f,Optical?.025f:.11f,Sunlit);
+    PP.bOverride_ColorSaturation=true; PP.ColorSaturation=FVector4(1,1,1,Optical?FMath::Lerp(.89,.99,double(Sunlit)):Optics?1.:0.);
     if(Optics) {
         auto Parameter=[&](FName Key,double Value){ Optics->SetScalarParameterValue(Key,float(Value)); };
         Parameter(TEXT("Mode"),float(C.mode)); Parameter(TEXT("WatchSeconds"),Game.now);
         Parameter(TEXT("SiteIndex"),C.site);
+        Parameter(TEXT("ThermalPuffs"),C.site>=0 && C.mode==wf::Mode::IR &&
+            C.data["smoke"].count()>0 && !C.data["orbitalPreview"]["regional"].b());
         // A level look has no finite ground sample distance. Keep the
         // forward lens and let depth and fog shape the airborne picture.
         Parameter(TEXT("FieldMeters"),C.site>=0 && !C.freeLook?C.span:0);
-        Parameter(TEXT("GSD"),C.freeLook?0.:Pending>=0?C.gsd:C.data["previewGsd"].n(C.gsd));
+        Parameter(TEXT("GSD"),C.freeLook?0.:Pending>=0 && PreviewFrameHold?C.gsd:C.data["previewGsd"].n(C.gsd));
         Parameter(TEXT("Cloud"),C.cloud); Parameter(TEXT("ClearSight"),C.data["cflos"].n(1));
         Parameter(TEXT("Jam"),C.data["jam"].n()); Parameter(TEXT("Dazzle"),C.data["dazzle"].n());
         Parameter(TEXT("SunAngle"),C.data["sun"].n(45)); Parameter(TEXT("Elevation"),C.data["elevation"].n(90));
@@ -240,11 +301,14 @@ void ACoralHUD::PointCamera(const wf::Camera& C)
     }
 }
 
+#include "AirBrief.inl"
+
 void ACoralHUD::DrawSensor()
 {
     // Sample the watch at the lens rate during close passes. Waiting on
     // the pad cannot open a collection or trigger a new airborne warning.
     if(FollowingTraffic) Game.refreshView(true);
+    else Game.sampleFieldMotion(Rate==0);
     const auto A=Game.assets[Asset];
     auto C=Game.camera(Asset);
     const float CX=W/2,CY=H/2;
@@ -257,13 +321,16 @@ void ACoralHUD::DrawSensor()
     const bool Available=C.live && C.field>=0 && Follow.object();
     if(FollowingTraffic && !Available) ResetLens();
     const bool Blocked=C.site>=0 && !C.canCapture && !C.freeLook && !C.orbitalPreview;
-    const bool OnPanel=!Clean && Work.LiveFixID.IsEmpty() && SensorBottom>0 &&
+    UpdateAirBrief();
+    const bool OnPanel=!Clean && Work.LiveFixID.IsEmpty() &&
+        ((AirBrief.Sighting.object() && Inside(W-354,177,320,144)) || (SensorBottom>0 &&
         (Inside(34,169,182,34) || (HasMovingCue(C) && Inside(222,129,135,34)) ||
-         (SensorInfo && Inside(34,210,338,SensorBottom-210)));
+         (SensorInfo && Inside(34,210,338,SensorBottom-210)))));
     SensorBottom=0;
     // Process a mouse exposure before drawing any HUD primitives, just like C.
-    if(!FeedMenu.Open() && CollectorCursor==INDEX_NONE && !Clean && !C.freeLook && !C.orbitalPreview &&
-       C.field<0 && Tap(W-272,H-68,248,50)) Capture();
+    const bool ShutterShown=!FeedMenu.Open() && CollectorCursor==INDEX_NONE && !Clean &&
+        !C.freeLook && !C.orbitalPreview && C.field<0;
+    if(ShutterShown && Tap(W-272,H-68,248,50)) Capture();
     if(C.live && !Blocked)
     {
         if(!FeedMenu.Open() && CollectorCursor==INDEX_NONE && Pending<0 && !OnPanel && Inside(0,80,W,H-215) && PlayerOwner->IsInputKeyDown(EKeys::RightMouseButton))
@@ -288,7 +355,7 @@ void ACoralHUD::DrawSensor()
             }
             Locked=C.headingLocked;
         }
-        else if(Pending==Asset)
+        else if(Pending==Asset && PreviewFrameHold)
         {
             // The shutter records the site frame, even at a different
             // console zoom. Use that span for geometry, optics and ray
@@ -296,12 +363,29 @@ void ACoralHUD::DrawSensor()
             C=Game.camera(Asset);
             C.span=ExposureField;
         }
-        else if(C.site>=0) {
+        else if(C.site>=0 && Pending<0) {
             const double Base=C.data["extent"].n(1800);
             double UserField=Zoom==1?0:std::clamp(Base/Zoom,C.data["narrowest"].n(50.),C.data["widest"].n(40000.));
             const double Bearing=FMath::DegreesToRadians(LookAz);
             const double Dx=C.span*Pan/FMath::Max(.001f,LookFOV), Dy=C.span*Tilt/FMath::Max(.001f,LookFOV);
             if(Pan || Tilt || Game.fieldWidth!=UserField || (Locked && (Game.panX || Game.panZ))) {
+                // Zoom about the pointer on an unlocked ground picture.
+                // Airfield, heading lock and off-target views retain their
+                // centre. Authored pan and lens limits still apply on refresh.
+                const auto Wheel=[this](FKey Key) { return PlayerOwner->WasInputKeyJustPressed(Key); };
+                if(!Locked && C.canCapture && !Dragging && !OnPanel && !FeedMenu.Open() &&
+                   CollectorCursor==INDEX_NONE && Inside(0,80,W,H-215) &&
+                   (Wheel(EKeys::MouseScrollUp) || Wheel(EKeys::MouseScrollDown))) {
+                    const bool Plan=Orbital || C.mode==wf::Mode::SAR || C.mode==wf::Mode::ISAR;
+                    const double Az=Plan?PlanBearing(C,Orbital):C.azimuth+180., Dip=Plan?-89.99:C.pitch;
+                    const double U=MX/W-.5, V=(MY-H*.5)/W;
+                    const auto Before=WatchLens::GroundAt(U,V,C.span,Az,Dip,Plan);
+                    const auto After=WatchLens::GroundAt(U,V,UserField>0.?UserField:Base,Az,Dip,Plan);
+                    if(Before.Valid && After.Valid) {
+                        Game.panX+=Before.East-After.East;
+                        Game.panZ+=Before.South-After.South;
+                    }
+                }
                 Game.fieldWidth=UserField;
                 Game.panX=Locked?0.:Game.panX+cos(Bearing)*Dx+sin(Bearing)*Dy;
                 Game.panZ=Locked?0.:Game.panZ+sin(Bearing)*Dx-cos(Bearing)*Dy;
@@ -320,6 +404,10 @@ void ACoralHUD::DrawSensor()
             Zoom=FMath::Clamp(float(tan(FMath::DegreesToRadians(C.fov*.5))/
                 tan(FMath::DegreesToRadians(Fov*.5))),.75f,16.f);
         }
+        // Sample only after input. A pending shutter always draws the exact
+        // full read at exposure time, including its restored evidence span.
+        if(Pending<0 && C.canCapture && !Orbital && Work.LiveFixID.IsEmpty())
+            Game.sampleSiteMotion(Asset,C,Rate==0);
         PointCamera(C);
         if(FrameAge<3)
         {
@@ -348,7 +436,45 @@ void ACoralHUD::DrawSensor()
         { Advance(A.eta); Rate=1; }
         Clean=false;
     }
-    if(Pending>=0) { Work.LiveFixID.Reset(); return; }
+    if(Pending>=0) {
+        Work.LiveFixID.Reset();
+        if(PreviewFrameHold) return;
+        Click=false;
+    }
+    const bool Historical=Game.now<Game.highWater;
+    const auto DrawShutter=[&]()
+    {
+        // The only shutter tap is processed before drawing, above. Mirror
+        // Capture's readiness tests here without refreshing the watch.
+        const bool Stable=SiteSettled(C);
+        const bool Ready=C.canCapture && !Historical && Stable;
+        const bool Hover=Ready && Inside(W-272,H-68,248,50);
+        const bool Vendor=C.data["commercial"].b();
+        const double Seconds=C.data["latency"].n();
+        const float X=W-272,Y=H-68;
+        const FLinearColor Rim=Ready?(Hover?Teal:Paper):Fog;
+        const FLinearColor Well=Hover?Ink(0x184144):Ready?Raised:Panel;
+        Plate(X,Y,248,50,7,Ready?(Hover?Teal:Ink(0x476675)):Rule);
+        Plate(X+1,Y+1,246,48,6,Well);
+        Disc(X+29,Y+25,20,Rim);
+        Disc(X+29,Y+25,18,Well);
+        Disc(X+29,Y+25,15,Ready?Rim:Rule);
+        if(Pending>=0) {
+            Disc(X+29,Y+25,16,Well);
+            Plate(X+21,Y+17,16,16,3,Teal);
+        }
+        Label(Pending>=0?(Vendor?TEXT("Ordering"):TEXT("Exposing")):Vendor?TEXT("Order image"):TEXT("Take exposure"),X+61,Y+4,17,Ready?Paper:Fog,1,0,139);
+        FString Detail;
+        if(Historical) Detail=TEXT("Replay");
+        else if(!C.canCapture) Detail=TEXT("Unavailable");
+        else if(!Stable) Detail=TEXT("Stabilizing");
+        else if(Seconds>0) Detail=WatchLens::Delay(Seconds)+TEXT(" delay");
+        else if(Pending>=0) Detail=Utf(wf::name(C.mode))+TEXT("  /  ")+Clock(Game.now);
+        else Detail=TEXT("Ready");
+        Label(Detail,X+61,Y+26,14,Ready?(Seconds>0?Gold:Teal):Fog,0,0,139);
+        Plate(X+207,Y+12,27,26,4,Ready?Ink(0x274452):Raised);
+        Label(TEXT("C"),X+220.5f,Y+15,15,Ready?Paper:Fog,2,1);
+    };
     // The original warning stayed on this feed after Proceed. Never
     // expose a future response, a replay decision or another crew's timer.
     const auto Call=Game.state["intercept"];
@@ -361,6 +487,9 @@ void ACoralHUD::DrawSensor()
             if(FeedMenu.Open()) { FeedMenu=FFeedMenu{}; Click=false; }
             CollectorCursor=INDEX_NONE;
             Work.LiveFixID.Reset();
+            // The warning overlays the feed. Keep the available shutter
+            // visible at its normal hit target while the operator decides.
+            if(ShutterShown) DrawShutter();
             DrawIntercept(Remaining);
             return;
         }
@@ -412,8 +541,8 @@ void ACoralHUD::DrawSensor()
                 Reticle(CX+I*76,CY+J*55,CX+I*76,CY+J*41);
             }
         }
-        // PointCamera keeps plan products north up. Only a steerable view
-        // needs a moving bearing tape. Use the sight line, not aircraft yaw.
+        // A plan product names its vertical axis. A steerable view shows
+        // the bearing of the sight line.
         const bool PlanView=C.site>=0 && !C.freeLook &&
             (Orbital || C.mode==wf::Mode::SAR || C.mode==wf::Mode::ISAR);
         const FLinearColor Instrument=Ink(0x061522,.87f);
@@ -422,7 +551,7 @@ void ACoralHUD::DrawSensor()
             Plate(CX-65,103,130,36,6,Instrument);
             Stroke(CX-44,113,CX-44,129,Teal,1.5f);
             for(int I:{-1,1}) Stroke(CX-44,113,CX-44+I*6,121,Teal,1.5f);
-            Label(TEXT("NORTH UP"),CX+12,112,14,Paper,2,1);
+            Label(TrackUp(C,Orbital)?TEXT("TRACK UP"):TEXT("NORTH UP"),CX+12,112,14,Paper,2,1);
         }
         else
         {
@@ -464,7 +593,6 @@ void ACoralHUD::DrawSensor()
         Label(C.freeLook?FString::Printf(TEXT("%.0f m"),C.height):C.field>=0?FString::Printf(TEXT("%.1f m"),HeightAGL):
             FString::Printf(TEXT("%.2f m"),Reduced?Sample:C.gsd),W-48,133,16,Reduced?Gold:Paper,2,2,88);
     }
-    const bool Historical=Game.now<Game.highWater;
     const bool Impaired=C.canCapture && (C.data["dark"].b() || C.data["jam"].n()>0 || C.data["dazzle"].n()>0);
     const FLinearColor Signal=!C.live || Impaired?Gold:Teal;
     Fill(0,0,W,70,Ink(0x06111b,.97f));
@@ -472,10 +600,27 @@ void ACoralHUD::DrawSensor()
     if(Button(TEXT("<   Collect"),20,15,131,40)) Page=Screen::Plan;
     if(DrawFeedSelection(C)) return;
     Disc(W*.45f+6,35,4,Signal);
-    Label(Utf(C.status),W*.45f+20,24,17,Signal,1,0,W*.55f-((C.freeLook || C.canLookAhead)?548:437));
+    // The preview may be both impaired and subject to a delivery delay.
+    // Keep the original two notices independent and outside the image.
+    const float StatusWidth=W*.55f-((C.freeLook || C.canLookAhead)?548:437);
+    const double Latency=C.canCapture && !Historical?C.data["latency"].n():0.;
+    FString SignalText=Utf(C.status);
+    if(Impaired)
+    {
+        if(C.data["dark"].b())
+            SignalText=A.field<0?TEXT("Too dark for usable EO"):TEXT("Too dark for EO · Switch sensor");
+        else SignalText=C.data["dazzle"].n()>0?TEXT("Laser dazzle"):TEXT("Radar jamming");
+    }
+    Label(SignalText,W*.45f+20,Latency>0?12:24,17,Signal,1,0,StatusWidth);
+    if(Latency>0)
+    {
+        const FString Wait=WatchLens::Delay(Latency);
+        Label(C.data["commercial"].b()?TEXT("Commercial preview · delivery in ")+Wait:TEXT("PED backlog · ")+Wait+TEXT(" delay"),
+              W*.45f+20,37,15,Gold,0,0,StatusWidth);
+    }
     Label(Historical?TEXT("REPLAY"):Rate?TEXT("LIVE"):TEXT("PAUSED"),W-171,11,13,Historical || !Rate?Gold:Teal,2,2);
     Label(Clock(Game.now),W-171,30,19,Paper,2,2,118);
-    if(Button(TEXT("Imagery  ")+Num(Game.shots.size()),W-150,15,130,40)) Page=Screen::Image;
+    if(Button(TEXT("Imagery"),W-150,15,130,40)) OpenImageLibrary();
     Fill(0,H-89,W,89,Ink(0x06111b,.97f));
     Fill(0,H-89,W,1,Rule);
     Fill(347,H-61,1,36,Rule);
@@ -506,7 +651,7 @@ void ACoralHUD::DrawSensor()
         if(Button(FollowingTraffic?TEXT("Stop following   T"):TEXT("Follow traffic   T"),
                   826,H-64,188,42,FollowingTraffic?2:0,16)) ToggleTraffic();
     } else Label(TEXT("Arrow keys to steer"),836,H-52,15,Fog,0);
-    if((C.field<0 || C.data["sensors"].count()>1) && Button(Utf(wf::name(A.mode()))+TEXT("    M"),W-396,H-64,110,42)) { Game.cycleMode(Asset); Notify(); }
+    if(A.modes.size()>1 && (C.field<0 || C.data["sensors"].count()>1) && Button(Utf(wf::name(A.mode()))+TEXT("    M"),W-396,H-64,110,42)) { Game.cycleMode(Asset); Notify(); }
     if(C.freeLook) Label(TEXT("NAVIGATION CAMERA"),W-32,H-55,16,Fog,2,2);
     else if(C.orbitalPreview)
     {
@@ -528,32 +673,7 @@ void ACoralHUD::DrawSensor()
         { if(Game.task(Asset,Pir,Standoff)) Rate=1; Notify(); }
     }
     else if(C.field>=0) Label(TEXT("NAVIGATION CAMERA"),W-32,H-55,16,Fog,2,2);
-    else
-    {
-        // The only shutter tap is processed before drawing, above. Mirror
-        // Capture's readiness tests here without refreshing the watch.
-        const bool Stable=FrameAge>=4 && Scene==C.site+3 && Population==C.count;
-        const bool Ready=C.canCapture && !Historical && Stable;
-        const bool Hover=Ready && Inside(W-272,H-68,248,50);
-        const bool Vendor=C.data["commercial"].b();
-        const double Seconds=C.data["latency"].n();
-        const float X=W-272,Y=H-68;
-        const FLinearColor Rim=Ready?(Hover?Teal:Paper):Fog;
-        const FLinearColor Well=Hover?Ink(0x184144):Ready?Raised:Panel;
-        Plate(X,Y,248,50,7,Ready?(Hover?Teal:Ink(0x476675)):Rule);
-        Plate(X+1,Y+1,246,48,6,Well);
-        Disc(X+29,Y+25,20,Rim);
-        Disc(X+29,Y+25,18,Well);
-        Disc(X+29,Y+25,15,Ready?Rim:Rule);
-        Label(Vendor?TEXT("Order image"):TEXT("Take exposure"),X+61,Y+4,17,Ready?Paper:Fog,1,0,139);
-        FString Detail;
-        if(Historical) Detail=TEXT("Replay");
-        else if(!C.canCapture) Detail=TEXT("Unavailable");
-        else if(!Stable) Detail=TEXT("Stabilizing");
-        else if(Seconds>0) Detail=WatchLens::Delay(Seconds)+TEXT(" delay");
-        else Detail=TEXT("Ready");
-        Label(Detail,X+61,Y+26,14,Ready?(Seconds>0?Gold:Teal):Fog,0,0,139);
-        Plate(X+207,Y+12,27,26,4,Ready?Ink(0x274452):Raised);
-        Label(TEXT("C"),X+220.5f,Y+15,15,Ready?Paper:Fog,2,1);
-    }
+    else DrawShutter();
+    if(Page==Screen::Feed && !Clean && Pending<0 && !FeedMenu.Open() && CollectorCursor==INDEX_NONE &&
+        Work.LiveFixID.IsEmpty() && !Game.state["intercept"].object()) DrawAirBrief();
 }
