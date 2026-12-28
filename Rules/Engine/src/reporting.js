@@ -6,7 +6,7 @@
 import {dtg} from './geo.js';
 import {toGeo} from './world-frame.js';
 import {MODE_TEXT, TIER_TEXT, tierOf, isRadar, findCollector} from './sensors.js';
-import {channelsAt, pirAt, reportsAt, delivered, canEscalate} from './game.js';
+import {channelsAt, pirAt, reportsAt, shotsAt, delivered, canEscalate} from './game.js';
 
 export const CERTAINTY = {
   POSSIBLE: {icd: 'low confidence', means: 'consistent with what the imagery shows, but not established'},
@@ -25,6 +25,11 @@ export const ACTIONS = {
   WITHHOLD: {label: 'Withhold', help: 'Close the requirement without an answer. Honest when the imagery supports nothing.'},
   ESCALATE: {label: 'Request LTIOV extension', help: 'Uses one of two escalations: the LTIOV moves four hours later. Available in the last three hours before the LTIOV.'},
 };
+export function actionsFor(game) {
+  if (game.log.command !== 1) return ACTIONS;
+  return {...ACTIONS, ESCALATE:{...ACTIONS.ESCALATE,
+    help:'Uses one request. White Cell may grant all or part of the extension, or deny it.'}};
+}
 export const LIMITS = {
   cloud: 'Cloud obscured part of the target at time over target',
   oblique: 'Low elevation angle: features are foreshortened and partly masked',
@@ -84,6 +89,22 @@ export function reportType(version) {
   return version <= 1 ? ['IPIR', 'INITIAL PHASE INTERPRETATION REPORT (FIRST PHASE)'] : ['SUPIR', 'SUPPLEMENTAL INTERPRETATION REPORT'];
 }
 
+// Preserve dispatch serials for the audit trail. A failed attempt cannot be
+// the report a supplement supersedes, even when the analyst used "Reuse".
+function dispatchContext(game, pir, t) {
+  const sent = reportsAt(game, t, pir).filter(r => r.action === 'DISSEMINATE' || r.action === 'QUALIFY');
+  const failed = sent[0]?.delivery.status === 'failed_channel_down' ? sent[0] : null;
+  const previous = sent.find(r => r.delivery.status === 'delivered');
+  const version = sent.length + 1;
+  const [type, title] = reportType(previous ? version : 1);
+  const number = String(previous?.version).padStart(3, '0');
+  const status = !previous ? 'Initial report on this requirement.' :
+    previous.delivery.at > t ? `Supersedes report ${number}, still in transit.` :
+      `Supplements and supersedes report ${number} on this requirement.`;
+  return {version, type, title, retryOf: failed?.id,
+    status: (failed ? `Retransmission. ${failed.id} was not delivered. ` : '') + status};
+}
+
 // Of a requirement asked in two parts, the part an exposure was aimed at, in the requirement's own words; '' for
 // an exposure of any other requirement.
 export function partOfShot(world, shot) {
@@ -117,8 +138,7 @@ export function findingLine(shot) {
 // The message as it would be filed, from the analyst's entries and the imagery the analyst exploited.
 export function compose(world, game, draft, t) {
   const pir = pirAt(game.sim, draft.pir, t), sector = world.sectors[pir.sector];
-  const version = draft.version ?? reportsAt(game, t, pir.id).filter(r => r.action !== 'ESCALATE' && r.action !== 'WITHHOLD').length + 1;
-  const [, long] = reportType(version);
+  const {version, title, status} = dispatchContext(game, pir.id, t);
   const head = [world.meta.classification, precedence(pir, t, world), 'DTG: ' + dtg(t), 'FM: FORWARD GEOINT CELL, LUZON', 'TO: INDOPACOM JIOC // J2'];
   const ref = `REF: ${pir.id}. ${pir.question} (LTIOV ${dtg(pir.deadline)})`;
   // Only the estimate available at filing time belongs in a moving report.
@@ -132,11 +152,12 @@ export function compose(world, game, draft, t) {
     `2. ANALYST'S RECORD. ${comment}`].join('\n');
   if (draft.action === 'ESCALATE') return [...head, `SUBJ: REQUEST TO EXTEND LTIOV // ${pir.id} // ${place}`, ref,
     `1. REQUEST. Extend the latest time information is of value by ${world.meta.extension_hours} hours, to ${dtg(Math.min(world.duration, pir.deadline + world.meta.extension_hours * 3600))}.`, `2. JUSTIFICATION. ${comment}`,
-    '3. COLLECTION. Collection against this requirement continues through the extension.'].join('\n');
-  const cited = game.log.shots.filter(s => (draft.cites || []).includes(s.id));
+    game.log.command === 1 ? '3. COLLECTION. The current deadline stands unless White Cell grants an extension.' :
+      '3. COLLECTION. Collection against this requirement continues through the extension.'].join('\n');
+  const cited = shotsAt(game, t, pir.id).filter(s => delivered(s, t) && draft.cites?.includes(s.id));
   const cert = CERTAINTY[draft.certainty], channel = world.comms.channels[draft.channel];
   const limits = [...(draft.limits || []).map(id => LIMITS[id]), (draft.limitsText || '').trim()].filter(Boolean);
-  const lines = [...head, 'VIA: ' + (channel?.name || '(channel not chosen)'), `SUBJ: ${long} ${String(version).padStart(3, '0')} // ${pir.id} // ${place}`, ref];
+  const lines = [...head, 'VIA: ' + (channel?.name || '(channel not chosen)'), `SUBJ: ${title} ${String(version).padStart(3, '0')} // ${pir.id} // ${place}`, ref];
   lines.push('1. SUMMARY. ' + (cert ? draft.certainty + '. ' : '(certainty not chosen) ') + (READINGS[draft.reading]?.summary || '(interpretation not chosen)') +
     (draft.action === 'QUALIFY' ? ' Reported with the limitations in paragraph 5.' : ''));
   lines.push('2. IMAGERY AND SOURCES.');
@@ -145,7 +166,7 @@ export function compose(world, game, draft, t) {
   lines.push(...(cited.length ? cited.map((s, i) => `   ${String.fromCharCode(65 + i)}. ${findingLine(s)}`) : ['   Nothing observed.']));
   lines.push('4. ANALYST COMMENT (judgment, not observation). ' + (cert ? `Assessed with ${cert.icd}. ` : '') + comment);
   lines.push('5. LIMITATIONS AND GAPS. ' + (limits.length ? limits.join('. ') + '.' : 'None stated.'));
-  lines.push('6. STATUS. ' + (version <= 1 ? 'Initial report on this requirement.' : `Supplements and supersedes report ${String(version - 1).padStart(3, '0')} on this requirement.`));
+  lines.push('6. STATUS. ' + status);
   return lines.join('\n');
 }
 
@@ -156,8 +177,9 @@ export function draftProblems(world, game, draft, t) {
   if (!(draft.comment || '').trim()) out.push('Write the analyst comment: your reasoning, in your own words.');
   if (draft.action === 'ESCALATE') { const c = canEscalate(world, game, pir.id, t); if (!c.ok) out.push(c.why); return out; }
   if (draft.action === 'WITHHOLD') return out;
-  const held = game.log.shots.filter(s => (draft.cites || []).includes(s.id));
+  const held = shotsAt(game, t, pir.id).filter(s => draft.cites?.includes(s.id));
   if (!held.length) out.push('Cite the imagery this report rests on.');
+  if (held.length !== (draft.cites?.length || 0)) out.push('Check the imagery held on this requirement.');
   if (held.some(s => !delivered(s, t))) out.push('A cited image has not been delivered yet.');
   if (held.some(s => !s.finding)) out.push('Exploit every cited image first: record what it shows.');
   if (!READINGS[draft.reading]) out.push('State what the imagery shows about the question.');
@@ -178,19 +200,19 @@ export function fileReport(world, game, draft, t) {
     const report = game.fileReport({id: game.nextId('RPT'), pir: pir.id, t, action: 'ESCALATE', comment: draft.comment.trim(), text, delivery: {status: 'delivered', at: t}});
     return {ok: true, report, deadline: pirAt(game.sim, pir.id, t).deadline};
   }
-  const prior = reportsAt(game, t, pir.id).filter(r => r.action === 'DISSEMINATE' || r.action === 'QUALIFY').length;
-  const version = prior + 1, [short] = reportType(version);
-  const report = {id: game.nextId('RPT'), pir: pir.id, t, action: draft.action, version, type: short, comment: draft.comment.trim(),
+  const {version, type, retryOf} = dispatchContext(game, pir.id, t);
+  const report = {id: game.nextId('RPT'), pir: pir.id, t, action: draft.action, version, type, comment: draft.comment.trim(),
     deadline: pir.deadline};
   if (draft.action === 'WITHHOLD') {
     Object.assign(report, {delivery: {status: 'withheld', at: t}});
   } else {
+    if (retryOf) report.retryOf = retryOf;
     const channel = channelsAt(world, game.sim, t).find(c => c.id === draft.channel);
     const at = t + channel.delay;
     Object.assign(report, {reading: draft.reading, certainty: draft.certainty, cites: [...draft.cites], limits: [...(draft.limits || [])],
       limitsText: (draft.limitsText || '').trim(), channel: draft.channel,
       delivery: channel.up ? {status: 'delivered', at, onTime: at <= pir.deadline} : {status: 'failed_channel_down', at: null, onTime: false, cause: channel.cause}});
   }
-  report.text = compose(world, game, {...draft, version}, t);
+  report.text = compose(world, game, draft, t);
   return {ok: true, report: game.fileReport(report)};
 }

@@ -53,15 +53,6 @@ case 0: // cloud
     CGPathAddLineToPoint(P,nullptr,-1,6.6);
     CGPathCloseSubpath(P);
     Paint(Trim);
-    CGPathMoveToPoint(P,nullptr,-5.7,13.7);
-    CGPathAddQuadCurveToPoint(P,nullptr,-4.4,11.9,0,12.2);
-    CGPathAddQuadCurveToPoint(P,nullptr,3.5,12.8,5.7,12.5);
-    CGPathAddQuadCurveToPoint(P,nullptr,4.4,14.3,0,14);
-    CGPathAddQuadCurveToPoint(P,nullptr,-3.5,13.4,-5.7,13.7);
-    CGPathCloseSubpath(P);
-    Paint(Prop);
-    CGPathAddEllipseInRect(P,nullptr,CGRectMake(-1.28,11.82,2.56,2.56));
-    Paint(Hub);
     break;
 case 1: // mist
     CGPathMoveToPoint(P,nullptr,0,-8.6);

@@ -5,7 +5,7 @@ import {isSatellite, isRadar, modesOf, carries, modeOptions} from './src/sensors
 import {AIM, sightOf, exposureOf, viewOfShot, subjectPoint, refOf, SUBJECT, canGaze, FREE} from './src/sensor-aim.js';
 import {drop,horizonDip} from './src/sensor-horizon.js';
 import {frameFor, toLocal} from './src/world-frame.js';
-import {truthAt, trafficNear, afloat, withParts} from './src/tracks.js';
+import {truthAt, trafficNear, afloat} from './src/tracks.js';
 import {km,roll,sunElevation} from './src/geo.js';
 import {fieldOf,evidenceShown,deckUniforms} from './src/evidence.js';
 import {layout} from './scenes.js';
@@ -41,9 +41,15 @@ function sight(game,source,p,t,req) {
         pir && {...pir,isar_target:pir.isar_identifies},t);
     };
     let options=modes();
-    if (mode!==access.mode && (!view.chosen || options.some(o=>o.mode===mode && !o.ok))) {
+    if (mode!==access.mode && (view.chosen?.pir.id!==selected || options.some(o=>o.mode===mode && !o.ok))) {
       view=read(access.mode);
       options=modes();
+    }
+    // The native selector clears a manual choice when "usual" is clicked.
+    // If automatic selection prefers SAR over an available ISAR on land,
+    // ISAR must remain a manual choice. Leave unavailable bands disabled.
+    if (options.some(o=>o.usual && o.ok && o.mode!==access.mode)) {
+      for (const option of options) option.usual=option.mode===access.mode;
     }
     base.sensors=options;
     // Keep the cued site's geometry as a local coordinate frame. A gaze
@@ -83,7 +89,7 @@ function scene(world,view,p,t,ref,sim,regional=false,renderScreens=false) {
   const smoke=renderScreens && !regional && (view.mode==='EO'||view.mode==='IR') ? [] : null;
   if(smoke && concealed)
     screenPositions(smoke,p,dx,dz);
-  const neighbors=withParts(world,world.pirs).filter(n=>n.id!==p.id && afloat(world,n,t) && km(truthAt(world,n,t),view.at)<=70)
+  const neighbors=sim.pirs.filter(n=>n.id!==p.id && afloat(world,n,t) && km(truthAt(world,n,t),view.at)<=70)
     .map(n=>{
       const {x,z}=toLocal(ref,truthAt(world,n,t));
       const ccd=!!view.scenes?.find(s=>s.pir.id===n.id)?.ccd;
@@ -138,7 +144,7 @@ export function camera(game,source,p,t,req) {
     targets:s.targets.map(x=>x.pir.id),lat:at.lat,lon:at.lon,mode:look.mode,
     gsd:look.gsd,previewGsd:look.commercial || (s.orbital && !source.national) ? Math.max(look.gsd*5,2.6) : look.gsd,
     cloud:look.cloud,cflos:look.cflos,dark:!!look.dark,azimuth:look.azimuth,elevation:look.elevation,
-    slantKm:look.slantKm,radarTrack:view.radarTrack,jam:look.jam,dazzle:look.dazzle,ccd:!!display.ccd,
+    slantKm:look.slantKm,jam:look.jam,dazzle:look.dazzle,ccd:!!display.ccd,
     commercial:!!look.commercial,latency:look.latency || 0,sun:look.sun,niirs:look.niirs,
     field:s.field,narrowest:s.narrowest,widest:s.widest,free:view.free,pan:s.steer,eye,
     orbitalPreview,...(idle ? {pir:null,scene:'GROUND_TRACK',extent:AIM.idle[s.kind],deck:deckUniforms(game.world,view,t)} :
@@ -178,7 +184,7 @@ export function capture(game,source,p,t,req,measureOnly=false) {
     sun:look.sun,cloud:look.cloud,cflos:look.cflos,dark:!!look.dark,orbital:s.orbital,extent:pir.extent_m,crop:{zoom:taken.frame.zoom,x:0,y:0,...size},
     fx:{dazzle:look.dazzle || 0,jam:look.jam || 0,ccd:!!look.ccd},availableAt:t+(look.latency || 0),commercial:!!look.commercial,bumped,
     visible:bumped?0:seen};
-  if (taken.view.radarTrack!=null) record.radarTrack=taken.view.radarTrack;
+  if (!s.orbital && isRadar(look.mode)) record.projection='oblique';
   const mate=pir.parts ? sim.pirs.find(q=>pir.of ? q.id===pir.of : q.of===pir.id) : null;
   const also=mate && !bumped ? visible(taken.view,mate) : 0;
   if (also>0) record.also=also;

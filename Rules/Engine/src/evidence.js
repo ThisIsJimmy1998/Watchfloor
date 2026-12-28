@@ -52,12 +52,6 @@ function clouds() {
   const sample = (x, z, d) => CLOUD_LAYERS.reduce((sum, [size, c, sn, share], i) => sum + share * read((c * x + sn * z) / size + d[i][0], (-sn * x + c * z) / size + d[i][1]), 0);
   return cloudTile = {sample, threshold};
 }
-function pose(look) {
-  if (isRadar(look.mode)) return {azimuth: 0, elevation: 90, plan: true, lean: 0, bearing: 0,
-    track: !look.orbital && Number.isFinite(look.radarTrack) ? look.radarTrack : 0};
-  if (look.orbital) return {azimuth: 0, elevation: 90, plan: true, lean: 1 / Math.tan(Math.max(20, look.elevation) * RAD), bearing: look.azimuth};
-  return {azimuth: look.azimuth, elevation: Math.max(4, look.elevation), plan: false, lean: 0, bearing: look.azimuth};
-}
 function windowOf(crop) {
   const whole = crop.part || crop, w = Math.min(4, 3 * whole.width / whole.height), h = Math.min(3, 4 * whole.height / whole.width), z = crop.zoom;
   const x = 2 * z - w * (.5 + (crop.x || 0)), y = 1.5 * z - h * (.5 + (crop.y || 0));
@@ -110,19 +104,23 @@ function dazzleRadius(view, extent, crop) {
 // A frame that shows none of it is a picture of something else, or of the sea. Nothing here needs a
 // renderer: it is the arithmetic of where the frame lies, and the same cloud the picture draws.
 
-// PerspectiveCamera ground-plane projection expressed in the right, up, and
-// forward axes of the original lens. Plan images have no lean at ground level.
+// Forward projection paired with WatchLens::GroundAt in SensorSteering.h.
+// The camera looks back along the target-to-aircraft azimuth in every band.
+// Only satellites and archived plan radar frames have a fixed map rotation.
 export function groundProjector(view, crop, aim) {
-  const p = pose(view), a = p.azimuth * RAD, e = p.elevation * RAD;
-  const track = (p.track || 0) * RAD, c = Math.cos(track), s = Math.sin(track);
-  const d = view.extent * 30, scale = groundScale(view.extent, crop);
+  const plan = view.orbital || Number.isFinite(view.radarTrack);
+  const bearing = (view.orbital ? 0 : plan ? view.radarTrack : view.azimuth + 180) * RAD;
+  const dip = (plan ? 90 : Math.max(2, Math.min(89.9, view.elevation))) * RAD;
+  const c = Math.cos(bearing), s = Math.sin(bearing), down = Math.sin(dip), forward = plan ? 0 : Math.cos(dip);
+  const scale = groundScale(view.extent, crop);
+  const range = Math.max(550, Math.min(15000, scale * crop.width * 1.14));
   return (x, z) => {
     x -= aim.x; z -= aim.z;
-    const along = x * Math.sin(a) - z * Math.cos(a);
-    const factor = (p.plan ? 1 : d / (d - along * Math.cos(e))) / scale;
-    const right = p.plan ? x * c + z * s : -x * Math.cos(a) - z * Math.sin(a);
-    const up = p.plan ? x * s - z * c : -along * Math.sin(e);
-    return {x: .5 + right * factor / crop.width, y: .5 - up * factor / crop.height};
+    const right = x * c + z * s, ahead = x * s - z * c;
+    const depth = range + ahead * forward;
+    if (depth <= 0) return {x: Infinity, y: Infinity};
+    const factor = range / depth / scale;
+    return {x: .5 + right * factor / crop.width, y: .5 - ahead * down * factor / crop.height};
   };
 }
 export function evidenceShown(world, view, t, size, pir, evidence, frame = frameFor(world, view.at)) {

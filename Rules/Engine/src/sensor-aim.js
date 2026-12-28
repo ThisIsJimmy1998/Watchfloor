@@ -16,7 +16,7 @@
 // exposure is worth: access, reach and resolution are the rules' (sensors.js, game.js).
 import {km, toward, bearing, destination, lookAngles, sunElevation} from './geo.js';
 import {positionAt} from './timeline.js';
-import {passesFor, isSatellite, clampAircraftPan, reachOf, isRadar, tierOf, niirs, sensorFor, standardMode, sharpnessOf} from './sensors.js';
+import {passesFor, isSatellite, clampAircraftPan, reachOf, isRadar, tierOf, niirs, sensorFor, sensorsOf, sensorLook, standardMode, sharpnessOf} from './sensors.js';
 import {aircraftAt, lookAt, targetsFor, effectsAt, siteState, STEP} from './game.js';
 import {cloudFraction, cflos} from './weather-field.js';
 import {toLocal, toGeo} from './world-frame.js';
@@ -207,15 +207,19 @@ export function sightOf(world, sim, source, t, {selected = null, pan = {x: 0, z:
   const site = aim.cue ? Math.max(aim.cue.extent_m * shape / 4, estimate ? Math.min(AIM.wide[kind], AIM.cover * estimate.radiusKm * 1000 * Math.max(1, size.width / size.height)) : 0) : 0;
   const away = aim.cue ? km(aim.point, aim.cueAt) * 1000 : Infinity;
   const self = aim.cue ? site * (AIM.idle[kind] / site) ** smooth(away / (.45 * AIM.idle[kind])) : AIM.idle[kind];
-  // More zoom than three screen pixels to a sample shows nothing more.
-  const narrowest = Math.min(look.gsd / 3 * size.width, AIM.wide[kind]), shown = Math.max(narrowest, Math.min(AIM.wide[kind], field ?? self));
+  // The console has one magnifier per aircraft. Switching bands changes
+  // detector sampling and evidence quality but must not push the lens out.
+  let finest = look.gsd;
+  if (!orbital && chosen) {
+    for (const sensor of sensorsOf(source)) {
+      const other = sensorLook(world, sensor, look, look.sun, !!chosen.pir.isar_identifies);
+      if (other.ok) finest = Math.min(finest, other.gsd);
+    }
+  }
+  const narrowest = Math.min(finest / 3 * size.width, AIM.wide[kind]), shown = Math.max(narrowest, Math.min(AIM.wide[kind], field ?? self));
   const extent = Math.max(aim.cue ? aim.cue.extent_m : 0, shown * 4 / shape), fx = effectsAt(sim, t);
   return {ok: true, orbital, kind, feed, targets, aim, chosen, steer, at, look, profile, mode: wanted, field: shown, auto: self, narrowest, widest: AIM.wide[kind], extent, zoom: extent * shape / (4 * shown), estimate,
     view: {...look, at, orbital, extent, zoom: extent * shape / (4 * shown),
-      // A stand-off orbit can cover all headings while its bearing from
-      // the target changes only a few degrees. The display follows the
-      // route tangent, independent of the antenna's look direction.
-      radarTrack: !orbital && isRadar(look.mode) ? aim.heading : undefined,
       flare: chosen && look.dazzle ? {...aim.cueAt} : null,
       // camouflage is laid against the eye and the camera; a radar sees through it
       scenes: world.pirs.map(pir => ({pir, ccd: !isRadar(look.mode) && fx.ccd.has(pir.sector) && !!pir.deceivable}))}};
@@ -247,6 +251,9 @@ function freeSight(world, sim, source, t, aim, targets, gaze, size, wanted) {
   const from = aim.from, sunHere = sunElevation(from.lat, from.lon, Date.parse(world.epoch) + t * 1000), profile = aim.profile;
   const day = sunHere > FREE.twilight, mode = wanted || (day && sensorFor(source, 'EO') ? 'EO' : sensorFor(source, 'IR') ? 'IR' : 'EO');
   const lens = lensOf(turretOf(source, mode), size.width), clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  for (const sensor of sensorsOf(source)) {
+    if (!isRadar(sensor.mode)) lens.narrowest = Math.min(lens.narrowest, lensOf(sensor, size.width).narrowest);
+  }
   if (gaze.locked) gaze = {...gaze, yaw: aim.heading, pitch: 0};
   const free = {lat: from.lat, lon: from.lon, alt: from.alt * 1000, yaw: ((gaze.yaw % 360) + 360) % 360, pitch: clamp(gaze.pitch, LIMITS.down, LIMITS.up), fov: clamp(gaze.fov, lens.narrowest, lens.widest), ifov: lens.ifov};
   const at = anchorOf(free), base = lookFrom(world, source, from, mode, at, t, profile), fx = effectsAt(sim, t);
@@ -274,7 +281,10 @@ export function viewOfShot(world, sim, shot) {
   // (the country round the sites that the picture saw is drawn again with it: country-places.js)
   return {...nearbyRed(sim,{at,extent:shot.extent,orbital:!!shot.orbital},shot.t),at, mode: shot.mode, orbital: !!shot.orbital, azimuth: shot.azimuth, elevation: shot.elevation, slantKm: shot.slantKm, gsd: shot.gsd, dark: !!shot.dark,
     dazzle: done.dazzle || 0, jam: done.jam || 0, flare: done.dazzle ? {lat: ref.lat, lon: ref.lon} : null, frameId: shot.frame || null,
-    radarTrack: shot.radarTrack, extent: shot.extent, zoom: shot.crop.zoom, cropX: shot.crop.x || 0, cropY: shot.crop.y || 0,
+    // Older radar frames were rotated to the flight track or, before that,
+    // north-up. Never rotate their stored pixels or regrade their evidence.
+    radarTrack: radar && !shot.orbital && shot.projection !== 'oblique' ? shot.radarTrack ?? 0 : undefined,
+    extent: shot.extent, zoom: shot.crop.zoom, cropX: shot.crop.x || 0, cropY: shot.crop.y || 0,
     scenes: world.pirs.map(p => ({pir: p, ccd: p.id === pir.id ? !!done.ccd : !radar && fx.ccd.has(p.sector) && !!p.deceivable}))};
 }
 // The point of the Earth an exposure's record is laid out about: the site of a fixed requirement; for a subject

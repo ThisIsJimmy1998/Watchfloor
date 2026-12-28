@@ -13,6 +13,7 @@ import sys
 import zlib
 
 import numpy as np
+from scipy import ndimage as ndi
 
 ROOT = next(p for p in Path(__file__).resolve().parents if (p/'Watchfloor.uproject').is_file())
 sys.path.insert(0, str(ROOT/'Tools/Geography'))
@@ -94,31 +95,63 @@ def coastal_levels(dem,cover):
     z = np.rint(np.where(wet,np.clip(dem,-5,-1),np.maximum(.25,dem))*4).astype(int)
     return z
 
-def refine_shore(name, xy, idx, inner, z, rgb):
-    """Subdivide exposed banks without changing the inner tile or distant relief.
+def coast_field(name):
+    """Filter the tidal mask in metres, independent of the mesh triangles.
 
-    A projected background cell can span 18 pixels across the bay. Sample the
-    existing height, colour and land-cover rasters again on shorter edges. The
-    two faces of each edge must share exactly one new point, including on the
-    dry side. Never split an edge shared with the high-detail harbour mesh.
+    The 30 m DEM has flat patches right at the datum. A binary per-vertex
+    test on the coarser rings turns those patches into sawteeth and ponds.
+    Sample the archived cover near its native spacing and retain a continuous
+    land fraction so sea level cuts between vertices on a smooth contour.
     """
-    for _ in range(3):
+    east = np.arange(-11400,11401,12)
+    south = np.arange(-13500,7801,12)
+    dry = np.empty((len(south),len(east)),np.float32)
+    for j in range(0,len(south),128):
+        rows = slice(j,j+128)
+        dem,_,cover = survey.legacy(name,east,south[rows])
+        dry[rows] = coastal_levels(dem,cover)>0
+    # Remove isolated tidal specks without closing the mapped channels.
+    field = ndi.gaussian_filter(dry,1.25,mode='nearest')
+    def levels(xy,dem,cover):
+        z = coastal_levels(dem,cover)
+        x,y = xy.T
+        use = (abs(x)<11100) & (y>-13200) & (y<7500) & (dem<4)
+        coords = ((y[use]-south[0])/12, (x[use]-east[0])/12)
+        fraction = ndi.map_coordinates(field,coords,order=1)
+        # Soft bank slope across the first few metres either side of
+        # sea level. Preserve full DEM relief away from the tidal fringe.
+        distance = fraction-.5
+        weight = np.clip((.48-abs(distance))/.20,0,1)
+        bank = np.where(distance>0, np.maximum(z[use],1),np.minimum(z[use],-1))
+        z[use] = np.rint(bank*(1-weight)+distance*20*weight).astype(int)
+        return z
+    return levels
+
+
+def refine_shore(name, xy, idx, inner, z, rgb, levels):
+    """Adaptively sample both the banks and the dry slopes around the bay.
+
+    Resample colour and elevation together. Subdividing just the shoreline
+    leaves broad triangular colour patches on dry land when panning inland.
+    Both sides of an edge must share one new point, including on the dry
+    side. Never split an edge shared with the detailed harbour mesh.
+    """
+    for _ in range(4):
         dry = z[idx] > 0
-        mixed = idx[dry.any(1) & ~dry.all(1)]
-        centres = np.abs(xy[mixed].mean(1))
-        mixed = mixed[(centres[:, 0] < 10700) & (centres[:, 1] < 7200)]
-        if not len(mixed):
-            break
+        centres = xy[idx].mean(1)
+        x,y = centres.T
+        near = (abs(x)<11000) & (y>-13100) & (y<7400)
         size = len(xy)
         def edges(triangles):
             other = np.roll(triangles,-1,axis=1)
             return np.minimum(triangles,other)*size+np.maximum(triangles,other)
-        candidates = np.unique(edges(mixed))
-        a,b = np.divmod(candidates,size)
-        length2 = ((xy[a]-xy[b])**2).sum(1)
-        # Preserve WFL1 seam samples, and keep roughly two interpolants
-        # per native 30 m height interval at the nearest bay edges.
-        keys = candidates[(a>=inner) & (length2>21**2)]
+        def split(mask,limit):
+            candidates = np.unique(edges(idx[mask]))
+            a,b = np.divmod(candidates,size)
+            length2 = ((xy[a]-xy[b])**2).sum(1)
+            return candidates[(a>=inner) & (length2>limit**2)]
+        visible = near & dry.any(1)
+        keys = np.union1d(split(visible,70),split(visible & ~dry.all(1),21))
         if not len(keys):
             break
         a,b = np.divmod(keys,size)
@@ -126,7 +159,7 @@ def refine_shore(name, xy, idx, inner, z, rgb):
         dem,colours,cover,_levels = survey.read_layers(
             survey.GEO,survey.levels(),*survey.lonlat(name,*mid.T))
         xy = np.vstack((xy,mid))
-        z = np.concatenate((z,coastal_levels(dem,cover)))
+        z = np.concatenate((z,levels(mid,dem,cover)))
         rgb = np.vstack((rgb,colours))
         # Each triangle has zero, one, two or three split sides. Rotate
         # once to make the split sides lead, then triangulate in place.
@@ -167,11 +200,12 @@ def bake(name, out):
     xy,idx,inner,extent = rings(bounds,w-1-trim,h-1)
     x,y = xy.T
     dem,rgb,cover,levels = survey.read_layers(survey.GEO,survey.levels(),*survey.lonlat(name,x,y))
-    z = coastal_levels(dem,cover)
+    tide = coast_field(name)
+    z = tide(xy,dem,cover)
     edge = ground[(y[:inner]-t)//step,(x[:inner]-l)//step]
     z[:inner] = np.maximum(-20,edge['z'].astype(int))
     rgb[:inner] = edge['rgb']
-    xy,idx,z,rgb = refine_shore(name,xy,idx,inner,z,rgb)
+    xy,idx,z,rgb = refine_shore(name,xy,idx,inner,z,rgb,tide)
     x,y = xy.T
     idx = idx[(z[idx]>0).any(axis=1)]
     used,reverse = np.unique(idx.ravel(),return_inverse=True)
@@ -185,7 +219,7 @@ def bake(name, out):
         np.add.at(sums,ids,normals)
     unit = sums/np.linalg.norm(sums,axis=1,keepdims=True)
     assert np.all(unit[:,2]>.008)
-    assert len(used)<=180000
+    assert len(used)<=270000, len(used)
     result = np.empty(len(used),POINT)
     result['x'],result['y'],result['z'] = x[used],y[used],z[used]
     result['rgb'],result['normal'] = rgb[used],np.rint(unit*127)

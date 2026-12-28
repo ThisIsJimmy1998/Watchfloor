@@ -25,21 +25,21 @@ void ACoralHUD::RunTrafficCheck()
     {
         int32 Second;
         const char *Observer,*ID,*Type,*Phase;
-        float Azimuth,Elevation,Power;
+        float Power;
     };
-    // Pan and tilt are offsets from the native hold camera. Camera zoom
-    // stays at or below the player's 16x limit, including both scouts.
+    // Aim at the sampled aircraft from this field's actual holding point.
+    // Magnification remains within the player's 16x limit for both scouts.
     static constexpr FFieldLook Windows[]={
-        {   23,"MQ9-1","VISIT-BASA-0","F35","roll",-57.890f,2.55f,5.f},
-        { 4573,"MQ9-1","VISIT-BASA-5","F22","roll",-57.249f,2.58f,5.f},
-        { 7343,"MQ9-1","VISIT-BASA-8","C17","roll",-58.026f,4.1f,1.8f},
-        { 8327,"MQ9-1","VISIT-BASA-9","E3","roll",-58.264f,4.1f,1.9f},
-        { 9246,"MQ9-1","VISIT-BASA-10","F16","roll",-58.431f,2.5f,5.f},
-        {12108,"MQ9-1","VISIT-BASA-13","KC130","lineup",-48.918f,3.6f,2.f},
-        {12115,"MQ9-1","VISIT-BASA-13","KC130","roll",-58.093f,3.4f,2.f},
-        {14081,"MQ9-3","VISIT-BAUTISTA-16","F35","taxi-in",-58.496f,2.6f,5.f},
-        {14190,"MQ9-3","PATROL-1","MALE","",44.7257f,37.0436f,16.f},
-        {14400,"MQ9-1","SCOUT-2","HALE","",132.8239f,36.7375f,16.f}
+        {   23,"MQ9-1","VISIT-BASA-0","F35","roll",5.f},
+        { 4573,"MQ9-1","VISIT-BASA-5","F22","roll",5.f},
+        { 7343,"MQ9-1","VISIT-BASA-8","C17","roll",1.8f},
+        { 8327,"MQ9-1","VISIT-BASA-9","E3","roll",1.9f},
+        { 9246,"MQ9-1","VISIT-BASA-10","F16","roll",5.f},
+        {12108,"MQ9-1","VISIT-BASA-13","KC130","lineup",2.f},
+        {12115,"MQ9-1","VISIT-BASA-13","KC130","roll",2.f},
+        {14081,"MQ9-3","VISIT-BAUTISTA-16","F35","taxi-in",5.f},
+        {14190,"MQ9-3","PATROL-1","MALE","",16.f},
+        {14400,"MQ9-1","SCOUT-2","HALE","",16.f}
     };
     static_assert(UE_ARRAY_COUNT(Windows)==10);
     const bool FieldStep=PreviewStep<=20;
@@ -137,7 +137,22 @@ void ACoralHUD::RunTrafficCheck()
         else
         {
             Locked=false;
-            Pan=Window->Azimuth; Tilt=Window->Elevation; Zoom=Window->Power;
+            const auto Lens=Game.camera(Asset);
+            const FVector From=Camera->GetActorLocation()*.01;
+            bool Found=false;
+            for(const auto& Row:Lens.data[Visitor?"visitors":"redAir"].items())
+            {
+                if(Row["id"].s()!=Window->ID || Row["type"].s()!=Window->Type) continue;
+                const FVector To=Visitor ? FVector(Row["x"].n(),Row["y"].n(),Row["agl"].n()+3.) :
+                    FVector(-Row["z"].n(),Row["x"].n(),Row["height"].n());
+                const FRotator Aim=(To-From).Rotation();
+                Pan=float(FMath::UnwindDegrees(Aim.Yaw-Lens.yaw));
+                Tilt=float(Aim.Pitch-Lens.pitch);
+                Zoom=Window->Power;
+                Found=true;
+                break;
+            }
+            if(!Require(Found,TEXT("aircraft position for hold view"))) return;
         }
     }
     if(PreviewFrame==20)

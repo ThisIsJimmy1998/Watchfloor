@@ -5,6 +5,25 @@
 // Forward projection from a world point, independent of the inverse.
 int main()
 {
+    for(double Minimum:{160.,384.}) {
+        constexpr double Extent=1400., Maximum=40000.;
+        double Span=Extent;
+        const auto Step=[&](double Factor) {
+            const auto Zoom=WatchLens::StepSiteZoom(Span,Extent,Minimum,Maximum,Factor);
+            Span=std::clamp(Extent/Zoom,Minimum,Maximum);
+        };
+        for(int i=0;i<40;++i) Step(1.25);
+        assert(std::abs(Span-Minimum)<.001);
+        Step(.8);
+        assert(std::abs(Span-1.25*Minimum)<.001);
+        for(int i=0;i<40;++i) Step(.8);
+        assert(std::abs(Span-Maximum)<.01);
+        Step(1.25);
+        assert(std::abs(Span-.8*Maximum)<.01);
+        Span=3600.; // wider automatic framing on a moving contact
+        Step(.8);
+        assert(std::abs(Span-4500.)<.001);
+    }
     int Checked=0, Behind=0;
     for(bool Plan:{false,true}) for(double Tilt:{-89.99,-74.,-38.,-11.,-4.})
     for(double Yaw:{0.,37.,120.,270.,359.}) for(double Span:{50.,135.,2400.,17700.,40000.})

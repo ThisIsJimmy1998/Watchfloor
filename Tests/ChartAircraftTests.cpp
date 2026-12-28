@@ -27,12 +27,22 @@ int main() {
                     if((!I||!J||I==Width-1||J==Width-1)&&P[3]>50) ++Clipped;
                     assert(WatchPins::AircraftInk(Buffer.data(),Width,I,J)==(P[3]>=64));
                     if(!P[3]) continue;
+                    if(Model==0) assert(P[0]<=P[2]+2); // No amber propeller hub.
                     Cyan+=P[2]>170 && P[1]>120 && P[2]>P[0]+14;
                     Key+=P[2]<100;
                     Partial+=P[3]<255;
                 }
                 assert(Cyan>Width/3 && Key>Width/2 && Partial>Width/3);
                 assert(Clipped==0);
+                if(Model==0 && !Angle && Size>=67) {
+                    // Both V-tail tips remain selectable. The air behind them
+                    // where the blades used to be must pass clicks through.
+                    for(int Side:{-1,1}) {
+                        const double X=(Width-1)*.5+Side*4.5*Size/50.;
+                        assert(WatchPins::AircraftInk(Buffer.data(),Width,X,(Width-1)*.5+8.8*Size/50.));
+                        assert(!WatchPins::AircraftInk(Buffer.data(),Width,X,(Width-1)*.5+13.5*Size/50.));
+                    }
+                }
                 if(!Angle) Shapes.emplace(Buffer);
             }
         }

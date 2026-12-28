@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {runInNewContext} from 'node:vm';
 import {betweenFixes} from '../fix-readout.js';
-import {madeGood,MIN_BASELINE,MAX_BASELINE,STOPPED_KN} from '../src/tracks.js';
+import * as tracks from '../src/tracks.js';
 
 const root=new URL('../../../',import.meta.url);
 const old=file=>execFileSync('git',['show','4242bba:frontend/'+file],{cwd:root,encoding:'utf8',maxBuffer:8e6});
@@ -21,9 +21,18 @@ const action=(action,...args)=>ask('action',{action,args});
 // Use the original comparison wording as a numeric oracle without a DOM.
 const prior=old('src/exploit.js');
 const code=prior.slice(prior.indexOf('  const wayText ='),prior.indexOf('  function track()'));
-const between=runInNewContext(code+'\nbetween',{madeGood,MIN_BASELINE,MAX_BASELINE,STOPPED_KN});
+// Use the original arithmetic independently of the new course changes.
+const baseline=old('src/tracks.js').replace(/from '\.\/(geo|timeline)\.js'/g,(_,name)=>
+  "from '"+new URL('../src/'+name+'.js',import.meta.url).href+"'");
+const originalTracks=await import('data:text/javascript;base64,'+Buffer.from(baseline).toString('base64'));
+const between=runInNewContext(code+'\nbetween',{...originalTracks});
 test('readout uses the legacy exposure baseline, nearest valid fix and explicit reference',()=>{
-  assert.equal(readFileSync(new URL('../src/tracks.js',import.meta.url),'utf8'),old('src/tracks.js'));
+  for (const key of ['MIN_BASELINE','MAX_BASELINE','STOPPED_KN'])
+    assert.equal(tracks[key],originalTracks[key]);
+  for (const p of world.pirs.filter(p=>p.track?.length>1)) {
+    for (let t=0;t<=world.duration;t+=60)
+      assert.deepEqual(tracks.trackState(p.track,t),originalTracks.trackState(p.track,t));
+  }
   const row=(shot,at,lon)=>({shot,at,lat:20,lon});
   const a=row('A',0,120),b=row('B',1199,120.2),c=row('C',1200,120.3);
   const d=row('D',10800,120.4),e=row('E',10801,120.5);

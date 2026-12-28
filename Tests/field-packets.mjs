@@ -41,11 +41,13 @@ function frame(q,expectField=true) {
         ++boundary;
         return full;
     }
-    const {state,live,visitors,blue,redAir}=full;
+    const {state,live,visitors,blue,redAir,taxiView}=full;
     assert.ok(live&&full.moon&&full.solar&&Number.isFinite(full.fieldWeather)&&full.sensors.length);
-    assert.deepEqual(packet.camera,{state,live,visitors,blue,redAir});
+    const motion={visitors,blue,redAir};
+    if(taxiView)motion.taxiView=taxiView;
+    assert.deepEqual(packet.camera,{state,live,...motion});
     // This is the only replacement the native sampler performs.
-    assert.deepEqual({...full,blue:packet.camera.blue,redAir:packet.camera.redAir,visitors:packet.camera.visitors},full);
+    assert.deepEqual({...full,...packet.camera},full);
     const originalSize=JSON.stringify(full).length;
     bytes+=originalSize;
     savedBytes+=originalSize-JSON.stringify(packet.camera).length;
@@ -89,11 +91,20 @@ function run(w) {
     }
     const recovered=[];
     for(const t of [12692,12860,13320])recovered.push(frame(make(t,'RQ180-1')));
+    // A selected arrival must match the same aircraft as a companion,
+    // on a regular read, on a short motion frame, and after a rewind.
+    const arrival=make(12860,'MQ4C-1');
+    const {x,y,yaw}=recovered[1].blue.find(row=>row.id===arrival.asset);
+    const ramp=frame(arrival);
+    assert.deepEqual(ramp.taxiView,{x,y,yaw});
+    assert.deepEqual(ask('read',arrival).camera.taxiView,ramp.taxiView);
+    assert.equal(frame(make(12692,arrival.asset)).taxiView,undefined);
     const paused=frame(make(109+1/60));
     assert.deepEqual(ask('save').save,saved);
     ask('open',{world:w,save:saved,...make(109+1/60)});
     assert.deepEqual(frame(make(109+1/60)),paused);
     assert.deepEqual(frame(make(12860,'RQ180-1')),recovered[1]);
+    assert.deepEqual(frame(arrival),ramp);
     assert.deepEqual(ask('save').save,saved);
 }
 try {

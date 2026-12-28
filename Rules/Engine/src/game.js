@@ -13,7 +13,11 @@ import {passesFor, isSatellite, isAircraft, satelliteLook, aircraftLook, tierOf,
 import {deployPicket, positioned} from './red-patrols.js';
 import {scoutPosition} from './red-sky.js';
 import {createRedWatch} from './red-watch.js';
+import {commandOrders,createRedCommand,family} from './red-command.js';
+import {reroute} from './maritime-routes.js';
 import {decide, estimate} from './red-commander.js';
+import {redSelection, applyWhiteMessages} from './agent-cells.js';
+import {ruleInject, ruleExtension, rulingFields, rulingText} from './white-cases.js';
 import {cloudFraction, cflos, severe, metocBrief} from './weather-field.js';
 import {challengingPatrol} from './intercept.js';
 import {positionAt} from './timeline.js';
@@ -23,6 +27,8 @@ import {lawOf, climbHeight, secondsToCruise, homeHeight} from './climb.js';
 import {runwaySlot} from './blue-traffic.js';
 import {dispatchInvestigation} from './air-reports.js';
 import {FLIGHT, flightAt, projectedDeparture, earlyCircuit} from './blue-flight.js';
+import {recordFinding, sequenceOf, shotAt} from './worksheets.js';
+export {fixesAtFinding} from './worksheets.js';
 
 export const STEP = 60;
 const AIRBORNE = new Set(['transit', 'station', 'hold', 'holding', 'rtb']);
@@ -268,7 +274,8 @@ export function simulate(world, log = {}) {
   // Version 1 also retains its satellite schedule and scout commitments.
   const legacyWatch = log.v === 1 && !(log.redWatch >= 2);
   if (legacyWatch) sim.legacyWatch = true;
-  const watch = log.v === 1 && !log.redWatch ? null : createRedWatch(world, legacyWatch);
+  const command = log.command === 1 ? createRedCommand(log.commandSeed ?? seed) : null;
+  const watch = !command && log.v === 1 && !log.redWatch ? null : createRedWatch(world, legacyWatch, command);
   if (watch) sim.redWatch = watch.state;
   // These are decisions recorded while operating an aircraft. Older
   // watches and unwatched aircraft continue to use the normal risk model.
@@ -380,24 +387,43 @@ export function simulate(world, log = {}) {
     for (const id of [...fx.comms.keys()].sort()) add('link_silent', {channel: id, name: world.comms.channels[id]?.name || id});
     for (const h of redHistory) {
       add('own_history', {action: h.action, target: h.target, t_used: h.t_used, until: h.until});
-      if (t < h.until) add('own_measure', {action: h.action, target: h.target, state: t < h.from ? 'preparing' : 'in force', from: h.from, until: h.until});
+      if (t < h.until) add('own_measure', {action: h.action, target: h.target, state: t < h.from ? 'preparing' : 'in force', from: h.from, until: h.until,
+        ...(command ? {sortie:h.sortie,scoutType:h.scoutType} : {})});
     }
-    return {t, stage: redStageAt(world, t).key, end: duration, tempo, capacity: world.meta.red_capacity, budget: 1, seed, observations: obs};
+    return {t, stage: redStageAt(world, t).key, end: duration, tempo, capacity: world.meta.red_capacity, budget: 1, seed:command?.seed ?? seed, observations: obs, command:!!command};
   }
 
   // One order of the Red commander's, given at time t. The measure comes into force after its reaction time
   // and holds for its duration, both drawn by the seed inside the bands the exercise gives for that measure;
   // an interruption is ordered against one pass and happens on it.
   function applyRed(t, snapshot, m) {
-    const n = sim.red.length + 1, source = snapshot.observations.find(o => o.obs_id === m.provenance), spec = tempo.measures[m.type];
-    const draw = name => minutes(between(spec[name], roll(seed, `red:${n}:${m.type}:${m.target}:${name}`)) * HOUR);
-    const from = spec ? t + draw('ready') : source.start, until = spec ? from + draw('hours') : source.end;
-    const row = {...m, label: world.doctrine.moves[m.type].label, effect: '', ordered: t, from, until};
-    const past = {action: m.type, target: m.target, t_used: t, from, until};
+    if (command && m.type === 'HOLD')
+      return {...m,ordered:t,from:t,until:t,effect:'No new commitment.'};
+    if (command && m.type === 'REROUTE') {
+      const result=reroute(world,sim,t,m);
+      if (!result) return;
+      redHistory.push({action:m.type,target:m.target,t_used:t,from:result.from,until:result.until});
+      return {...m,...result,ordered:t};
+    }
+    const action = command ? family(m) : m.type;
+    const n = redHistory.length + 1, source = snapshot.observations.find(o => o.obs_id === m.provenance), spec = tempo.measures[action];
+    const draw = name => minutes(between(spec[name], roll(seed, `red:${n}:${action}:${m.target}:${name}`)) * HOUR);
+    let from = spec ? t + draw('ready') : source.start, until = spec ? from + draw('hours') : source.end;
+    if (command && m.type === 'FIGHTER_RETASK') {
+      const prior = redHistory.find(h=>h.sortie === m.relieves && h.until>t);
+      const old = sim.effects.find(e=>e.system?.sortie === m.relieves);
+      if (!prior || !old) return;
+      from=t+m.travel;
+      until=prior.until;
+      old.system.until=old.until=prior.until=t;
+      stale=true;
+    }
+    const row = {...m, label: m.label ?? world.doctrine.moves[action].label, effect: '', ordered: t, from, until};
+    const past = {action, target: m.target, t_used: t, from, until};
     const window = `from ${dtg(from)} until ${dtg(until)}`;
-    if (m.type === 'DECEPTION') { effect('ccd', m.target, from, until); row.effect = `Camouflage, concealment and deception over ${world.sectors[m.target].name} ${window}.`; }
-    else if (m.type === 'DOWNLINK_DEGRADATION') { effect('downlink', m.target, from, until); row.effect = `${m.target} downlink jammed ${window}.`; }
-    else if (m.type === 'SAT_INTERRUPTION') {
+    if (action === 'DECEPTION') { effect('ccd', m.target, from, until); row.effect = `${command ? 'Decoys and camouflage' : 'Camouflage, concealment and deception'} over ${world.sectors[m.target].name} ${window}.`; }
+    else if (action === 'DOWNLINK_DEGRADATION') { effect('downlink', m.target, from, until); row.effect = `${m.target} downlink jammed ${window}.`; }
+    else if (action === 'SAT_INTERRUPTION') {
       const sat = world.satellites.find(s => s.id === m.target);
       const back = Math.min(duration, source.start + world.meta.sat_disable_hours * 3600);
       const by = source.counter;
@@ -407,7 +433,7 @@ export function simulate(world, log = {}) {
       const story = first(world.narratives.SAT_INTERRUPTION?.[sat.sensor], x => x.fx === (sat.sensor === 'EO' ? 'dazzle' : 'jam'));
       say(source.end, 'sat_interrupted', `${sat.name} · payload offline`, `Unavailable until ${dtg(back)}.\n${story?.text || ''}`.trim(),
         {severity: 'major', asset: sat.id, end: back, site: by?.site || null});
-    } else if (m.type === 'COMMS_DISRUPTION') {
+    } else if (action === 'COMMS_DISRUPTION') {
       const ch = world.comms.channels[m.target], stories = ch.disruptions || [];
       const story = stories[Math.floor(roll(seed, `comms:${n}:${m.target}`) * stories.length)] || {title: 'Channel disrupted', how: '', effect: '', restore: ''};
       row.effect = `${ch.name} down ${window}: ${story.title}.`;
@@ -419,18 +445,19 @@ export function simulate(world, log = {}) {
         say(now, 'comms_down', `J6: ${ch.name} down`, `${story.title}. Down until ${dtg(until)}.\n${story.how} ${story.effect}`,
           {severity: 'major', channel: m.target, end: until});
       });
-    } else if (m.type === 'AIRBORNE_DENIAL') {
+    } else if (action === 'AIRBORNE_DENIAL') {
       effect('denied', m.target, from, until);
       const stories = world.narratives.AIRBORNE_DENIAL || [], story = stories[Math.floor(roll(seed, `deny:${n}:${m.target}`) * stories.length)];
       row.effect = `Airspace over ${world.sectors[m.target].name} closed to ISR aircraft ${window}.`;
       say(from, 'airspace_closed', `J2: air-defence closure over ${world.sectors[m.target].name}`,
         `Aircraft orbits for ${world.sectors[m.target].name} denied until ${dtg(until)}. Satellites unaffected.\n${story?.text || ''}`.trim(),
         {severity: 'major', sector: m.target, end: until});
-    } else if (m.type === 'UAS_RECON') {
+    } else if (action === 'UAS_RECON') {
       effect('recon', m.target, from, until, {scout: 'SCOUT-' + n});
-      const type = world.bases[m.target].hosts?.includes('MALE') && n % 2 ? 'MALE' : 'HALE';
+      const type = m.scout ?? (world.bases[m.target].hosts?.includes('MALE') && n % 2 ? 'MALE' : 'HALE');
       if (watch) {
         past.scout = 'SCOUT-' + n;
+        if (command) past.scoutType = type;
         watch.launch(type, m.target, from, until, t, past.scout);
         row.scout = type;
       }
@@ -441,13 +468,14 @@ export function simulate(world, log = {}) {
         `Assess OPFOR is observing aircraft readiness at that base.`,
         {severity: 'moderate', base: m.target, end: until, scout: 'SCOUT-' + n});
     } else {
-      const key = {FIGHTER_CAP: 'CAP', SAM_REDEPLOY: 'SAM_MOVE', SURFACE_PICKET: 'PICKET'}[m.type], kit = world.event_systems[key];
+      const key = {FIGHTER_CAP: 'CAP', SAM_REDEPLOY: 'SAM_MOVE', SURFACE_PICKET: 'PICKET'}[action], kit = world.event_systems[key];
       if (!kit) return;
       const sector = world.sectors[m.target];
       const system = {id: `${key}-${m.target}-${n}`, name: kit.name, kind: kit.kind, range_km: kit.range_km, pk: kit.pk,
         readiness: kit.readiness, lat: sector.lat + (kit.dlat || 0), lon: sector.lon + (kit.dlon || 0), event: true, sector: m.target, from, until};
       if (watch && key === 'CAP') {
-        system.sortie = watch.scramble(system,t);
+        system.sortie = watch.scramble(system,t,m);
+        if (command) past.sortie=system.sortie;
         row.sortie = system.sortie;
       }
       if (watch && key === 'PICKET') {
@@ -464,65 +492,94 @@ export function simulate(world, log = {}) {
       });
     }
     redHistory.push(past);
-    sim.red.push({t, n, stage: snapshot.stage, estimate: estimate(world.doctrine, snapshot), moves: [row], observations: snapshot.observations.length});
+    return row;
   }
-  function review(t) {
+  function review(t,trigger) {
     sim.reviews++;
-    const snapshot = redSnapshot(t), [move] = decide(world.doctrine, snapshot);
-    if (move) applyRed(t, snapshot, move);
+    const snapshot = redSnapshot(t);
+    const choices = command
+      ? commandOrders(command,world,sim,log,snapshot,trigger,(legal,context)=>redSelection(sim,log,t,legal,context))
+      : decide(world.doctrine, snapshot, legal => redSelection(sim, log, t, legal));
+    const moves = choices.map(m=>applyRed(t,snapshot,m)).filter(Boolean);
+    if (moves.length) sim.red.push({t,n:sim.red.length+1,stage:snapshot.stage,estimate:estimate(world.doctrine,snapshot),
+      moves,observations:snapshot.observations.length,...(command ? {trigger,plan:command.plan} : {})});
   }
 
-  // One of the White Cell's drawn events, at its own time: applied to the first candidate that fits the watch
-  // as it stands, for as long as what it models lasts. An event with nothing to act on is dropped unannounced.
-  function white(ev, t) {
+  // Eligibility and hard limits belong to the simulation. The White Cell
+  // can select a different eligible recipient or defer once. Delayed events
+  // must pass eligibility again and cannot trigger a second paid decision.
+  function white(ev, t, delayed = null) {
     const eff = ev.effect, c = ev.candidates, until = t + ev.duration, values = {until: dtg(until)};
-    let ok = true;
+    let ok = true, decision = delayed;
+    const select = (items = [''], eligible = () => true) => {
+      if (log.command !== 1 || delayed) return first(items, eligible);
+      const later = t + 1800;
+      decision = ruleInject(world, sim, log, t, ev, air, items, eligible, later + LATE_EVENT <= duration ? later : null);
+      if (!decision) return null;
+      if (decision.ruling === 'defer') {
+        at(later, now => white(ev, now, decision));
+        say(t, 'white_event', ev.title, decision.label + rulingText(decision), rulingFields(decision));
+        return null;
+      }
+      return decision.option.target;
+    };
     if (eff.comms_down) {
       // The White Cell does not take a second link down while one is silent, whoever silenced it: the event
       // waits until that link is restored, and is dropped if that leaves no time for it to matter.
       if (fx.comms.size) {
         const back = Math.max(...[...fx.comms.values()].map(e => e.until));
-        if (back + LATE_EVENT <= duration) at(back, now => white(ev, now));
+        if (back + LATE_EVENT <= duration) at(back, now => white(ev, now, delayed));
         return;
       }
+      if (select() === null) return;
       const ch = world.comms.channels[eff.comms_down];
       effect('comms', eff.comms_down, t, until, {title: ev.title, how: '', effect: '', restore: '', source: 'white', cause: eff.cause});
       values.channel = ch.name.toLowerCase();
     } else if (eff.asset_down?.kind === 'sat') {
-      const id = first(c.assets, a => !fx.satDown.has(a) && !sim.satOutages.some(o => o.sat === a && o.until > t));
+      const id = select(c.assets, a => !fx.satDown.has(a) && !sim.satOutages.some(o => o.sat === a && o.until > t));
       const sat = world.satellites.find(s => s.id === id);
       if (sat) { effect('satDown', id, t, until, {why: eff.asset_down.why}); Object.assign(values, {asset: sat.name, asset_type: sat.type}); }
       ok = !!sat;
     } else if (eff.asset_down?.kind === 'air') {
-      const id = first(c.assets, a => air.get(a)?.phase === 'parked' && air.get(a).readyAt <= t);
+      const id = select(c.assets, a => air.get(a)?.phase === 'parked' && air.get(a).readyAt <= t);
       if (id) { const ac = air.get(id); effect('nmc', id, t, until); ac.readyAt = until; Object.assign(values, {asset: ac.asset.name, asset_type: ac.asset.roster.type}); }
       ok = !!id;
     } else if (eff.base_closed) {
-      const id = first(c.bases, b => !fx.baseClosed.has(b) && [...air.values()].some(ac => ac.asset.home.id === b && ac.phase !== 'lost'));
+      const id = select(c.bases, b => !fx.baseClosed.has(b) && [...air.values()].some(ac => ac.asset.home.id === b && ac.phase !== 'lost'));
       if (id) { effect('baseClosed', id, t, until); values.base = world.bases[id].name; }
       ok = !!id;
     } else if (eff.latency?.vendor_pick) {
-      const sat = world.satellites.find(s => s.id === first(c.assets, a => world.satellites.some(s => s.id === a)));
+      const id = select(c.assets, a => world.satellites.some(s => s.id === a));
+      const sat = world.satellites.find(s => s.id === id);
       if (sat) { effect('surge', sat.id, t, until); Object.assign(values, {asset: sat.name, asset_type: sat.type, latency: hoursText(world.meta.surge_latency_hours)}); }
       ok = !!sat;
-    } else if (eff.latency) { effect('ped', 'SAR', t, until, {delay: ev.delay}); values.delay = span(ev.delay); }
+    } else if (eff.latency) {
+      if (select() === null) return;
+      effect('ped', 'SAR', t, until, {delay: ev.delay}); values.delay = span(ev.delay);
+    }
     else if ('deadline_shift' in eff) {
       // the brief moves forward: an open requirement with no report yet, and one that is still answerable afterwards
       const left = world.meta.brief_leaves_hours * HOUR;
-      const pir = pirById.get(first(c.pirs, id => { const q = pirById.get(id); return q.issued <= t && q.deadline - ev.shift >= t + left && !reports.some(r => r.pir === id && r.t < t && r.action !== 'ESCALATE'); }));
+      const pir = pirById.get(select(c.pirs, id => { const q = pirById.get(id); return q.issued <= t && q.deadline - ev.shift >= t + left && !reports.some(r => r.pir === id && r.t < t && r.action !== 'ESCALATE'); }));
       if (pir) { pir.deadline -= ev.shift; pir.changes.push({t, deadline: pir.deadline, why: 'brief'}); Object.assign(values, {pir: pir.id, deadline: dtg(pir.deadline)}); }
       ok = !!pir;
     } else if (eff.close_denied) {
-      const id = first(c.sectors, s => world.sectors[s]);
+      const id = select(c.sectors, s => world.sectors[s]);
+      if (!id) return;
       effect('closeDenied', id, t, until); values.sector = world.sectors[id].name;
     } else if (eff.partner_report) {
-      const pir = pirById.get(first(c.pirs, id => pirById.get(id).issued <= t && pirById.get(id).deadline > t));
+      const pir = pirById.get(select(c.pirs, id => pirById.get(id).issued <= t && pirById.get(id).deadline > t));
       if (pir) { sim.tips.push({t, pir: pir.id, text: eff.partner_report}); Object.assign(values, {pir: pir.id, sector: world.sectors[pir.sector].name}); }
       ok = !!pir;
     }
-    if (!ok) return;
+    if (!ok) {
+      if (delayed) say(t, 'white_event', ev.title, 'Deferred event cancelled. No eligible recipient remains.', rulingFields(delayed));
+      return;
+    }
     sim.white.push({...ev, at: t, until: ev.duration ? until : null, values});
-    say(t, 'white_event', ev.title, capital(fill(ev.text, values)), {severity: ev.kind === 'support' ? 'info' : 'moderate', key: ev.key, end: ev.duration ? until : null, tag: ev.tag});
+    say(t, 'white_event', ev.title, capital(fill(ev.text, values)) + (decision && !delayed ? rulingText(decision) : ''),
+      {severity: ev.kind === 'support' ? 'info' : 'moderate', key: ev.key, end: ev.duration ? until : null, tag: ev.tag,
+        ...(decision && rulingFields(decision))});
   }
 
   // The crews: what an aircraft on station for a subject under way does about finding it (crew.js).
@@ -987,21 +1044,44 @@ export function simulate(world, log = {}) {
       ac.engaged = {info, call};
     });
   }
+  function extend(e) {
+    const pir = pirById.get(e.pir);
+    if (!pir || pir.deadline >= duration) return;
+    const decision = log.command === 1 ? ruleExtension(world, sim, log, e.t, pir, air) : null;
+    if (decision) {
+      say(e.t, 'white_event', `White Cell · ${pir.id} extension`, decision.label + rulingText(decision),
+        {pir:pir.id, severity:'moderate', ...rulingFields(decision)});
+      // A refused request still uses one escalation. The decision record
+      // enforces both the per-PIR and watch-wide request limits.
+      if (decision.ruling === 'deny') return;
+    }
+    pir.deadline = decision ? decision.option.deadline : Math.min(duration, pir.deadline + world.meta.extension_hours * HOUR);
+    pir.escalated = e.t;
+    pir.changes.push({t:e.t, deadline:pir.deadline, why:'escalated'});
+  }
   for (const ev of world.white_events) at(ev.t, now => white(ev, now));
-  for (const when of redReviews(world)) at(when, review);
+  const scheduled = new Set(redReviews(world));
+  if (!command) for (const when of scheduled) at(when, review);
   for (let t = 0; t <= duration; t += STEP) {
     if (stale || t >= nextEdge) refresh(t);
+    // A request filed at e.g. 08:59:59.5 must be ruled on before any
+    // 09:00 event is considered, even though the physics tick is a minute.
+    if (log.command === 1)
+      while (escalationIndex < escalations.length && escalations[escalationIndex].t < t) extend(escalations[escalationIndex++]);
     for (let i = 0; i < agenda.length;) {
       if (agenda[i].t > t || t >= duration) { i++; continue; }
       const [item] = agenda.splice(i, 1);
       item.run(t);
       if (stale) refresh(t);
     }
-    while (escalationIndex < escalations.length && escalations[escalationIndex].t <= t) {
-      // an extension adds its hours to the latest time of value, and cannot carry it past the decision
-      const e = escalations[escalationIndex++], pir = pirById.get(e.pir);
-      if (pir && pir.deadline < duration) { pir.deadline = Math.min(duration, pir.deadline + world.meta.extension_hours * HOUR); pir.escalated = e.t; pir.changes.push({t: e.t, deadline: pir.deadline, why: 'escalated'}); }
+    if (command && t<duration) {
+      const trigger = command.next(t,watch.state.reports,signals,scheduled.has(t));
+      if (trigger) {
+        review(t,trigger);
+        if (stale) refresh(t);
+      }
     }
+    while (escalationIndex < escalations.length && escalations[escalationIndex].t <= t) extend(escalations[escalationIndex++]);
     // A release on the exact ready minute must work as advertised.
     for (const ac of air.values()) {
       if ((ac.phase === 'turnaround' || ac.phase === 'repair') && t >= ac.readyAt) {
@@ -1082,6 +1162,7 @@ export function simulate(world, log = {}) {
     }
   }
   for (const ac of air.values()) sim.aircraft.set(ac.asset.id, {asset: ac.asset, route: ac.route, timeline: ac.timeline, lostAt: ac.lostAt ?? null, sorties: ac.sorties, ...(ac.circuits && {circuits: ac.circuits})});
+  applyWhiteMessages(sim, log);
   sim.done = true;
   return sim;
 }
@@ -1475,7 +1556,15 @@ export function openGame(world, storage = globalThis.localStorage) {
       if (!collector || !carries(collector, shot.mode)) throw new Error(`${shot.asset} carries no ${MODE_TEXT[shot.mode] || shot.mode} sensor`);
       this.log.shots.push(shot); this.save(false); return shot;
     },
-    updateShot(id, patch) { const s = this.log.shots.find(x => x.id === id); if (s) { Object.assign(s, patch); this.save(false); } return s; },
+    updateShot(id, patch) {
+      const i = this.log.shots.findIndex(x => x.id === id);
+      if (i < 0) return;
+      const shot = this.log.shots[i], next = {...shot, ...patch};
+      if ('finding' in patch) next.finding = recordFinding(this.log, shot, patch.finding);
+      this.log.shots[i] = next;
+      this.save(false);
+      return next;
+    },
     fileReport(report) { this.log.reports.push(report); this.save(); return report; },
     // A fix: the analyst marks, on one delivered exposure of a requirement whose subject is under way, where
     // the subject is. Nothing confirms it. It is the subject's position at the exposure's time, known from the
@@ -1495,7 +1584,12 @@ export function openGame(world, storage = globalThis.localStorage) {
       this.log.fixes.push({id: this.nextId('FIX'), pir: shot.pir, shot: shotId, t, at: shot.t, clear: true}); this.save();
       return {ok: true};
     },
-    reset() { this.log = EMPTY(); this.save(); }
+    reset() {
+      const {command, commandSeed} = this.log;
+      this.log = EMPTY();
+      if (command === 1) Object.assign(this.log,{command,commandSeed});
+      this.save();
+    }
   };
   games.set(key, game);
   return game;
@@ -1504,13 +1598,24 @@ export function forgetGames() { games.clear(); }
 
 // The exposures taken by time t: all of them, or those of one requirement. A requirement in two parts has the
 // exposures of both its targets; asked for by its moving part's own name, that target's alone.
-export function shotsAt(game, t, pirId) {
+export function shotsAt(game, t, pirId, cutoff = Infinity) {
   const part = pirId && movingPart(game.world, game.world.pirs.find(p => p.id === pirId))?.id;
-  return game.log.shots.filter(s => s.t <= t && (!pirId || s.pir === pirId || s.pir === part));
+  return game.log.shots.filter(s => s.t <= t && (!pirId || s.pir === pirId || s.pir === part) &&
+    (cutoff === Infinity || sequenceOf(s.id) < cutoff)).map(s => shotAt(game, s, t, cutoff));
 }
 // A shot reaches the analyst when it is delivered: at once for national systems and aircraft,
 // hours later for a commercial order.
 export const delivered = (shot, t) => !shot.bumped && shot.availableAt <= t;
+
+// The report ID fixes the exact revisions and pending orders at dispatch.
+// Keep the archived worksheets in one place, even after multiple resends.
+export function shotsAtFiling(game, report) {
+  return shotsAt(game, report.t, report.pir, sequenceOf(report.id));
+}
+
+export function citedShots(game, report, ordered = shotsAtFiling(game, report)) {
+  return ordered.filter(s => report.cites?.includes(s.id) && delivered(s, report.t));
+}
 
 export function reportsAt(game, t, pirId) {
   // newest first; of two filed at the same moment, the one filed second is the later
@@ -1521,6 +1626,7 @@ export function canEscalate(world, game, pirId, t) {
   const pir = pirAt(game.sim, pirId, t), window = world.meta.extension_window_hours;
   const requests = game.log.escalations.filter(e => e.t <= t), used = requests.length;
   if (!pir) return {ok: false, why: 'Unknown requirement'};
+  if (game.log.command === 1 && (pir.of || pir.issued > t || !Number.isFinite(t))) return {ok:false, why:'Select an issued requirement.'};
   if (used >= world.meta.escalations) return {ok: false, why: 'No escalations left this exercise'};
   if (requests.some(e => e.pir === pirId)) return {ok: false, why: `${pirId} has already been escalated once`};
   if (t >= pir.deadline) return {ok: false, why: 'LTIOV passed'};

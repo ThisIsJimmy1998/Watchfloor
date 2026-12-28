@@ -72,17 +72,29 @@ test('both halves of a requirement keep their exposure data through delayed rele
   assert.deepEqual(saved(),log);
 });
 
-test('aerial radar keeps its recorded track-up and optical/infrared keep the recorded sun',()=>{
-  for(const [asset,mode,t,track] of [['MQ9-1','SAR',6360,'006°'],['MQ9-1','IR',6800],['MQ4C-1','ISAR',3600,'225°']]) {
+test('new airborne radar images use the optical sight and old track-up images keep their metadata',()=>{
+  for(const [asset,mode,t,track] of [['MQ9-1','SAR',6360,6],['MQ9-1','IR',6800],['MQ4C-1','ISAR',3600,225]]) {
     ask('open',{world});
     act('order',asset,'PIR-1','close',0,{search:true});
     const shot=act('capture',asset,'PIR-1',mode,t);
     assert.equal(shot.mode,mode);
     const d=check(shot);
-    assert.equal(d.track,track);
-    if(track) assert.equal(d.cloud,'not a factor');
+    assert.equal(d.track,undefined);
+    if(sensors.isRadar(mode)) {
+      assert.equal(shot.projection,'oblique');
+      assert.equal(d.cloud,'not a factor');
+    }
     else assert.match(d.cloud,/^\d+%$/);
     assert.deepEqual(check(shot,t+300),d);
+    if(track!=null) {
+      const save=saved();
+      delete save.shots[0].projection;
+      save.shots[0].radarTrack=track;
+      ask('open',{world,save,t});
+      assert.equal(check(shot).track,String(track).padStart(3,'0')+'°');
+      assert.equal(ask('shot',{shot:shot.id,t}).camera.radarTrack,track);
+      assert.deepEqual(saved(),save);
+    }
   }
 });
 

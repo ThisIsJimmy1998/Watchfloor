@@ -27,7 +27,7 @@
         const double Width=X==202.?35.:X==375.?39.:25.;
         Shed(X,-489.,Width,14.,GroundCrew.FRandRange(4.5f,6.1f));
         Land.Rect({X,-508.,-.075},Width+4.,25.,Cement*.75f,Paving);
-        if(X==375. || X==202.) Detail.Van(X-3.,-507.,1);
+        if(X==375. || X==202.) Detail.Van(X-3.,-507.,1,-.075);
     }
     // A shallow drainage strip down the long side of the concrete.
     // Gaps break the run up at the ramps and crossing lanes.
@@ -49,11 +49,11 @@
     {
         const double Span=GroundCrew.FRandRange(23.f,36.f);
         const double Y=X<2000.?-525.:-531.;
-        Shed(X,Y,Span,15.,GroundCrew.FRandRange(4.7f,6.2f));
+        Shed(X,Y,Span,15.,GroundCrew.FRandRange(4.7f,6.2f),-.081);
         Land.Rect({X,(Y-478.)*.5,-.081},Span+3.,-478.-Y,Tar*1.15f,Tarmac);
         for(int I=0;I<5;++I)
             Mark(X-.34*Span+3.*I,Y+18.,.12,5.9,Bone*.67f);
-        Detail.Van(X+6.,Y+17.,GroundCrew.RandRange(0,2));
+        Detail.Van(X+6.,Y+17.,GroundCrew.RandRange(0,2),-.081);
         if(X<2000.) Model(TEXT("palm"),{X+Span*.5+9.,Y-3.,0.},X,.94f);
     }
 }

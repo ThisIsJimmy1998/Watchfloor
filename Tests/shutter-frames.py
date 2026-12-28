@@ -7,6 +7,7 @@ import argparse
 from pathlib import Path
 import numpy as np
 from PIL import Image
+from feed_pixels import check_ready, shutter_box
 
 if not __debug__:
     raise SystemExit('Assertions must be enabled')
@@ -31,8 +32,13 @@ for n, prior, when in [(1,25,10720.),(2,35,14785.)]:
         frozen, before = [np.asarray(img.convert('RGB').resize((1600,900),Image.Resampling.BOX),dtype=float) for img in (held,live)]
     # Reject a frozen blank or a frozen site frame with no viewfinder.
     assert np.abs(frozen[87:804]-before[87:804]).mean()<5.,(n,'view changed at shutter')
-    assert frozen[:65].mean()<65 and frozen[-80:].mean()<65
-    assert np.abs(frozen[832:882,1328:1576]-before[832:882,1328:1576]).mean()>3.,(n,'button did not engage')
-    r,g,b=np.moveaxis(frozen[849:865,1349:1365],-1,0)
+    # The picture extends through both gradients. Probe the Map key and
+    # Reset button here, where the instrument wells remain dark.
+    for well in (frozen[35:86,45:130],frozen[811:845,837:871]):
+        assert well.mean()<65 and (well[:,:,1]>145).sum()>20,(n,'missing controls')
+    x,y,r,b=shutter_box()
+    check_ready(before[y:b,x:r])
+    assert np.abs(frozen[y:b,x:r]-before[y:b,x:r]).mean()>3.,(n,'button did not engage')
+    r,g,b=np.moveaxis(frozen[820:836,752:768],-1,0)
     assert ((g>145)&(b>130)&(g>r+40)).sum()>120,(n,'shutter light')
     print(f'Exposure {n} at {when:.0f} s, {len(rows)} identical preview frames through readback and return, {size}.')

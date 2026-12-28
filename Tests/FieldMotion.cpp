@@ -9,6 +9,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "../Source/Watchfloor/Simulation/LaunchLine.h"
 #define TEXT(x) x
 constexpr double UE_PI=3.141592653589793,Day=86400.;
 namespace FMath {
@@ -23,6 +24,7 @@ struct J {
     std::string text;
     double number=0;
     J()=default;
+    bool object()const{return bool(value);}
     J(const char* s):text(s) {}
     J(double x):number(x) {}
     std::string s() const {return text;}
@@ -116,6 +118,29 @@ int main() {
     assert(s.rules.queries==61);
     s.activeLook.set("state","airfield");s.rules.next.set("state","transit");s.sampleFieldMotion();
     assert(s.rules.queries==62 && s.activeLook["blue"].n()==2.+1./60.);
+    // The apron pose from a motion-only reply can update an existing
+    // taxi-in. It must never carry over into airborne or preflight views.
+    s.rules.next.set("state","airfield");
+    J taxi=obj();taxi.set("x",123.);taxi.set("y",-311.);taxi.set("yaw",180.);
+    s.rules.next.set("taxiView",taxi);
+    s.sampleFieldMotion(true);
+    assert(!s.activeLook["taxiView"].object());
+    s.activeLook.set("taxiView",obj());
+    J returning=obj();returning.set("phase","taxi-in");
+    s.assets[0].data.set("flight",returning);
+    s.now=4.;s.sampleFieldMotion(true);
+    const Camera pad=s.camera(0);
+    assert(pad.live && pad.along==123. && pad.lateral==-311. && pad.yaw==180. && pad.height==1.35);
+    // A cancelled takeoff never gets a lift time. Use the moving pose
+    // throughout acceleration and braking instead of freezing at lineup.
+    for(const char* stage:{"roll","rollout"}) {
+        returning.set("phase",stage);
+        taxi.set("x",425.);taxi.set("y",0.);taxi.set("yaw",0.);
+        const auto abort=s.camera(0);
+        assert(abort.live && !abort.canCapture && abort.along==425. && abort.lateral==0. &&
+               abort.height==1.35 && abort.yaw==0.);
+    }
+    s.activeLook.set("taxiView",J());
     std::string phase;
     Asset& a=s.assets[0];
     std::cout<<std::setprecision(16);

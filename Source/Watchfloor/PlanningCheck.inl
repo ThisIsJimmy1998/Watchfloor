@@ -29,6 +29,11 @@ void ACoralHUD::RunPlanningCheck()
 #include "MissionCheck.inl"
         return;
     }
+    if(FParse::Param(FCommandLine::Get(),TEXT("WatchOutbriefQA")))
+    {
+#include "OutbriefCheck.inl"
+        return;
+    }
     if(FParse::Param(FCommandLine::Get(),TEXT("WatchStartQA")))
     {
 #include "StartCheck.inl"
@@ -209,7 +214,8 @@ void ACoralHUD::RunPlanningCheck()
         Point(1050,741+Extra); break;
     }
     case 3: Point(1160,455); Point(1195,407); break;
-    case 4: case 33: case 36: Point(W-135,H-43); break;
+    case 4: case 36: Point(W*.5f-40,H-72); break;
+    case 33: Point(W-156,H-132); break; // Pass in 60 s, above Imagery
     case 5: Press(K::Escape); break;
     case 6: case 9: Press(K::Two); Collect("PIR-2"); Point(1125,407); break;
     case 7: case 37: Press(K::F5); break;

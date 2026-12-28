@@ -41,7 +41,7 @@ if(PreviewFrame==1) {
     if(N==13) { ReturnToLatest(); Rate=0; }
 }
 const float Left=(W-FMath::Min(W-64,1690.f))*.5f;
-if((N==2 || N==6 || N==15) && !Press(EKeys::LeftMouseButton,1,W-90,35)) return;
+if((N==2 || N==6 || N==15) && !Press(EKeys::LeftMouseButton,1,W-195,H-64)) return;
 if((N==3 || N==7 || N==11 || N==16) && !Press(EKeys::LeftMouseButton,1,Left+346,115)) return;
 if((N==4 || N==10) && !Press(EKeys::Escape,1)) return;
 if(PreviewFrame<12) return;

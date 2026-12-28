@@ -1,3 +1,5 @@
+#include "AlignmentCheck.inl"
+
 // Isolated extension of the footprint fixture. Invoke only with
 // -WatchFootprintQA -WatchRadarQA. The normal optical run is unchanged.
 if(TransitionQA && FParse::Param(FCommandLine::Get(),TEXT("WatchFootprintQA")) &&
@@ -36,14 +38,13 @@ if(TransitionQA && FParse::Param(FCommandLine::Get(),TEXT("WatchFootprintQA")) &
     if(Sample==10)
     {
         const auto C=Game.camera(Asset);
-        const double Track=C.data["radarTrack"].n(-1.);
         if(!Require(C.live && C.canCapture && C.mode==wf::Mode::SAR && FrameAge>=4 &&
             Game.now==10800. && Game.shots.size()==size_t(RadarStep-1) && !Orbital &&
-            FMath::Abs(Track-233.169727)<.002 && FMath::Abs(double(LookAz)-Track)<.002,
-            TEXT("track-up radar camera"))) return;
+            FMath::Abs(double(LookAz)-FMath::Fmod(C.azimuth+180.,360.))<.002 &&
+            FMath::Abs(double(LookEl)-C.pitch)<.002,TEXT("oblique radar camera"))) return;
         FScreenshotRequest::RequestScreenshot(false);
     }
-    if(Sample==12) { MX=W-178; MY=H-42; Click=true; }
+    if(Sample==12) { MX=W*.5f-40; MY=H-72; Click=true; }
     if(Sample==24)
     {
         if(!Require(Game.now==10800. && Game.shots.size()==size_t(RadarStep) &&
@@ -160,7 +161,7 @@ if(TransitionQA && FParse::Param(FCommandLine::Get(),TEXT("WatchFootprintQA")))
             Game.now==14785. && Game.shots.size()==size_t(Step-1),TEXT("ready exposure"))) return;
         FScreenshotRequest::RequestScreenshot(false);
     }
-    if(Sample==12) { MX=W-178; MY=H-42; Click=true; }
+    if(Sample==12) { MX=W*.5f-40; MY=H-72; Click=true; }
     if(Sample==20)
     {
         const auto C=Game.camera(Asset);

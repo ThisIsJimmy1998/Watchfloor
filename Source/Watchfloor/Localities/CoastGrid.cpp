@@ -153,6 +153,7 @@ void FCoastGrid::AppendLand(FProcMeshSection& Skin) const
     Remap.Init(INDEX_NONE,W*H);
     // Preserve quay and pier elevations. Only the exposed land/sea
     // transition receives a separable five-sample shoreline filter.
+    int32 DrySamples=0;
     TArray<float> Level;
     Level.SetNumUninitialized(W*H);
     for(int32 J=0;J<H;++J) for(int32 I=0;I<W;++I)
@@ -160,6 +161,7 @@ void FCoastGrid::AppendLand(FProcMeshSection& Skin) const
         const int32 P=J*W+I;
         const auto Z=Elevation(P);
         Level[P]=FMath::Max(-7.,Z);
+        DrySamples+=Z>-2. ? 1 : 0;
         if(Zone==2 || Z>1. || I<2 || I>=W-2 || J<2 || J>=H-2) continue;
         const bool Land=Z>-2.;
         if(Land==(Elevation(P-1)>-2.) && Land==(Elevation(P+1)>-2.) &&
@@ -171,6 +173,24 @@ void FCoastGrid::AppendLand(FProcMeshSection& Skin) const
         const float Side=Land?1.f:-1.f;
         Level[P]=-2.f+Side*FMath::Clamp(Sum*Side/51.f,.17f,2.f);
     }
+    // Keep the shader on a single surface response throughout both
+    // Hainan meshes. Switching M_Land at UV0.x=1.5 drew perfectly straight
+    // edges between cover samples on otherwise continuous slopes.
+    const auto HainanSurface=[](FProcMeshVertex& V,FLinearColor Paint,double Z)
+    {
+        V.UV0=FVector2D(2.,0.);
+        const float Green=FMath::Min(Paint.G-Paint.R*1.08f,Paint.G-Paint.B);
+        const float Leaves=FMath::SmoothStep(-.016f,.033f,Green);
+        const float Hill=FMath::SmoothStep(.5f,9.f,float(Z));
+        const auto Mineral=Paint*.96f+FLinearColor(.018f,.018f,.014f);
+        const auto Foliage=(Paint*FMath::Lerp(1.4f,1.02f,Hill)+
+            FLinearColor(.006f,.016f,.010f))*FLinearColor(.65f,.77f,.63f);
+        const auto Bank=FLinearColor::FromSRGBColor(FColor(138,139,113));
+        Paint=FMath::Lerp(Bank,FMath::Lerp(Mineral,Foliage,Leaves),
+                          FMath::SmoothStep(-2.f,-.45f,float(Z)));
+        Paint.A=.87f;
+        V.Color=Paint.ToFColor(false);
+    };
     auto Point=[&](int32 K)
     {
         int32& ID=Remap[K];
@@ -186,6 +206,12 @@ void FCoastGrid::AppendLand(FProcMeshSection& Skin) const
 #include "HainanCut.inl"
         V.Tangent=FProcMeshTangent(FVector(V.Normal.Z,0.,-V.Normal.X).GetSafeNormal(),false);
         FLinearColor Paint=Pigment(K);
+        if(Zone==1 || Zone==5)
+        {
+            HainanSurface(V,Paint,Z);
+            Skin.SectionLocalBox+=V.Position;
+            return ID;
+        }
         const bool Green=Paint.G>Paint.R*1.08f && Paint.G>Paint.B;
         V.UV0=FVector2D(Green?1.:2.,0.);
         if(Zone==0)
@@ -210,8 +236,6 @@ void FCoastGrid::AppendLand(FProcMeshSection& Skin) const
             V.UV0=FVector2D(2.,2.+Cover*(1.-Rim)*(1.-Rust));
         }
         else if(Z<=-2.) Paint=FLinearColor::FromSRGBColor(FColor(138,139,113));
-        else if((Zone==1 || Zone==5) && Green && Z>4.5)
-            Paint=Paint*1.02f+FLinearColor(.005f,.017f,.013f);
         else if(Green) Paint=Paint*1.4f+FLinearColor(.007,.015,.006);
         else Paint=Paint*.96f+FLinearColor(.018,.018,.014);
         Paint.A=.87f;
@@ -269,7 +293,7 @@ void FCoastGrid::BuildMesh(FFlightWorld& World) const
     if(auto* Mat=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Art/M_Land.M_Land")))
     {
         auto* Ground=Part->CreateDynamicMaterialInstance(0,Mat);
-        WatchSurvey::Bind(Ground,Zone+3,Shift);
+        WatchSurvey::BindCoastalLand(Ground,Zone,Shift);
         World.RegisterGround(Ground);
     }
     Part->RegisterComponent();

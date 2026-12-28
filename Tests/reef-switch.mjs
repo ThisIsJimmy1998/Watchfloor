@@ -62,8 +62,8 @@ assert.deepEqual(ask('save',{t:end+1,high:end+1}).save,state);
 // without resetting the lens. A stale read cannot arm the shutter.
 const cpp=text('Source/Watchfloor/Sensor.cpp');
 assert.match(cpp,/C.site==0 && C.key=="FIGHTERS"[\s\S]*?Other\["scene"\].s\(\)=="RADARS"\) return Other\["objects"\]\[0\]\["kind"\].str\(\)/);
-assert.match(cpp,/ReefPads!=NextPads\)[\s\S]*?Landscape.Build\([\s\S]*?if\(Scene!=NextScene \|\| SubjectKey!=Subject\) ResetLens\(\);[\s\S]*?ReefPads=NextPads;[\s\S]*?FrameAge=0;/);
+assert.match(cpp,/ReefPads!=NextPads\)[\s\S]*?Landscape.Build\([\s\S]*?if\(Scene!=NextScene \|\| LensCue!=C.pir \|\| LensSubject!=Utf\(C.key\)\) ResetLens\(\);[\s\S]*?ReefPads=NextPads;[\s\S]*?FrameAge=0;/);
 assert.match(cpp,/FrameAge>=4 && Scene==C.site\+3 && Population==C.count && ReefPads==ReefPadLayout\(C\)/);
-assert.match(cpp,/const bool Stable=SiteSettled\(C\);/);
+assert.match(cpp,/const bool Ready=ShutterShown && C.canCapture && !Historical && SiteSettled\(C\);/);
 assert.match(text('Source/Watchfloor/Archive.cpp'),/IsScreenshotRequested\(\) \|\| !SiteSettled\(C\)/);
 console.log('Fiery Cross',layouts.join(' / '),shots.length,'exposures verified after reload.');

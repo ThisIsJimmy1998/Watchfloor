@@ -11,7 +11,7 @@
 // One switch: `world.meta.moving_targets`, set from tracks.LIVE. With it off nothing here is used and every
 // requirement is collected at its named site.
 import {km, bearing, destination} from './geo.js';
-import {positionAt} from './timeline.js';
+import {positionAt as interpolate} from './timeline.js';
 
 export const KNOT_KMH = 1.852;
 export const REPORT_SPAN = 10800;       // a report's course and speed are those its source saw made good over three hours
@@ -73,17 +73,38 @@ export function dtgOf(t) {
 }
 
 // ---------------------------------------------------------------- the truth (hidden until the outbrief)
+// A Red order splits one leg. Even on the original great circle, re-interpolating
+// a shorter leg can shift its bearing or round a past position differently.
+// Preserve the exact earlier samples, including for a fix on an old photograph.
+// The history belongs only to the revised array and is rebuilt on replay.
+const diversions = new WeakMap();
+export const rejoinsAt = track => diversions.get(track)?.until ?? -Infinity;
+export function divertTrack(previous, start, turn, end) {
+  const track = [...previous.filter(p => p.t < start.t), start, turn, ...previous.filter(p => p.t >= end.t)];
+  diversions.set(track, {previous, from: start.t, until: end.t});
+  return track;
+}
+function trackAt(track, t) {
+  let change;
+  while ((change = diversions.get(track)) && t < change.from) track = change.previous;
+  return track;
+}
+const positionAt = (track, t) => interpolate(trackAt(track, t), t);
+
 // Position, course and speed on a track at time t; course and speed are those of the leg under way.
 export function trackState(track, t) {
+  track = trackAt(track, t);
   let i = 0;
   for (let k = 0; k < track.length - 1; k++) if (track[k].t <= t) i = k;
-  const a = track[i], b = track[i + 1], d = km(a, b), at = positionAt(track, t);
+  const a = track[i], b = track[i + 1], d = km(a, b), at = interpolate(track, t);
   return {lat: at.lat, lon: at.lon, course: d > 1e-6 ? bearing(a, b) : 0, kn: d / ((b.t - a.t) / 3600) / KNOT_KMH};
 }
 // The heading a hull shows at time t. On a leg it is the leg's course; through a change of course the ships
 // put their helms over together and come round at a degree and a half a second, so a picture taken in the
 // turn shows them part way round. (The worksheet's course is the leg's: truth for grading does not use this.)
 export function headingAt(track, t) {
+  // The longest turn can begin 60 seconds before a waypoint.
+  track = trackAt(track, t + 60);
   let i = 0;
   for (let k = 0; k < track.length - 1; k++) if (track[k].t <= t) i = k;
   const leg = k => { const a = track[k], b = track[k + 1]; return km(a, b) > 1e-6 ? bearing(a, b) : null; };

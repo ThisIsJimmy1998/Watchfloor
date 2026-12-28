@@ -45,7 +45,7 @@ if(PreviewFrame==1) {
 if(N==7 || N==9) {
     if(PreviewFrame==4) PlayerOwner->InputKey(FInputKeyEventArgs::CreateSimulated(Keys::LeftMouseButton,IE_Pressed,1.f));
     if(PreviewFrame==5) {
-        MX=N==7?W-62:W-126; MY=N==7?201:289;
+        MX=N==7?W-274:W-338; MY=N==7?201:289;
         const bool Down=PlayerOwner->WasInputKeyJustPressed(Keys::LeftMouseButton);
         PlayerOwner->InputKey(FInputKeyEventArgs::CreateSimulated(Keys::LeftMouseButton,IE_Released,0.f));
         if(!Require(Down,TEXT("air brief input"))) return;

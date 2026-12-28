@@ -15,7 +15,7 @@ const int32 FirstColumn=[&]() -> int32
     FMemory::Memcpy(&Info,Encoded.GetData(),sizeof(Info));
     if(FMemory::Memcmp(Info.Magic,"WFE1",4) || Info.Site!=Zone || Info.NX!=W || Info.NY!=H ||
         Info.X0!=Left || Info.Y0!=Top || Info.Step!=Cell || Info.Joined<=0 || Info.Joined>2*(W+H-2) ||
-        Info.Count<=Info.Joined || Info.Count>180000 || Info.Indices<3 ||
+        Info.Count<=Info.Joined || Info.Count>270000 || Info.Indices<3 ||
         Info.Indices%3 || Info.Indices>Info.Count*6) return 0;
     const int32 Body=Info.Count*int32(sizeof(FEdgePoint));
     const int32 Bytes=Body+Info.Indices*4;
@@ -48,10 +48,25 @@ const int32 FirstColumn=[&]() -> int32
     for(int32 I=0;I<Info.Indices;++I)
         if(Faces[I]>=uint32(Info.Count)) return 0;
 
+    // Both surveys include the full island. On a wide image, the coarse
+    // continuation of one can rise through the other basin's ships. Read
+    // only the other height grid, keeping a single land and ocean mesh.
+    FCoastGrid Basin;
+    if(OtherBasin.IsSet())
+    {
+        const FString File=FPaths::ProjectContentDir()/TEXT("Art/Localities")/
+            (Zone==1?TEXT("yulin-west.wft"):TEXT("yulin.wft"));
+        if(Basin.LoadGrid(File)) Basin.Shift=OtherBasin.GetValue();
+    }
     TArray<uint32> Map;
     Map.Reserve(Info.Count);
-    Skin.ProcVertexBuffer.Reserve(Info.Count);
-    Skin.ProcIndexBuffer.Reserve(Info.Indices);
+    // AppendLand follows this shell with the detailed harbour grid.
+    // Reserve both together, allowing two perimeter rows for wet
+    // neighbours and the inlet cuts. Avoid copying the full island when
+    // appending the first unshared harbour cell.
+    const int32 HarbourBudget=DrySamples+4*(W+H);
+    Skin.ProcVertexBuffer.Reserve(Info.Count+HarbourBudget);
+    Skin.ProcIndexBuffer.Reserve(Info.Indices+6*HarbourBudget);
     for(int32 I=0;I<Info.Count;++I)
     {
         const auto& P=Pts[I];
@@ -63,8 +78,31 @@ const int32 FirstColumn=[&]() -> int32
         V.Normal=FVector(P.East,P.South,P.Up).GetSafeNormal();
         V.Tangent=FProcMeshTangent(FVector(V.Normal.Z,0.,-V.Normal.X).GetSafeNormal(),false);
         if(Shared) continue;
-        const double Z=P.Z4*.25-2.;
+        double Z=P.Z4*.25-2.;
         const double X=Shift.X+P.X,Y=Shift.Y+P.Y;
+        FLinearColor Paint=FLinearColor::FromSRGBColor(FColor(P.R,P.G,P.B));
+        if(Basin.W>0)
+        {
+            const double R2=FMath::Square(X-Basin.Shift.X)+FMath::Square(Y-Basin.Shift.Y);
+            if(R2<2600.*2600.)
+            {
+                const double T=1.-FMath::SmoothStep(1400.,2600.,FMath::Sqrt(R2));
+                const int32 K=Basin.Index(X,Y);
+                const double Bed=FMath::Max(-7.,Basin.Height(X,Y));
+                // Lower excess relief only. Never raise waterline vertices
+                // around holes in the outer mesh or touch its joined rim.
+                if(K!=INDEX_NONE && Bed<Z)
+                {
+                    Z=FMath::Lerp(Z,Bed,T);
+                    Paint=FMath::Lerp(Paint,Basin.Pigment(K),float(T));
+                    const double S=Basin.Cell;
+                    const FVector N(Basin.Height(X-S,Y)-Basin.Height(X+S,Y),
+                                    Basin.Height(X,Y-S)-Basin.Height(X,Y+S),2.*S);
+                    V.Normal=FMath::Lerp(V.Normal,N.GetSafeNormal(),T).GetSafeNormal();
+                    V.Tangent=FProcMeshTangent(FVector(V.Normal.Z,0.,-V.Normal.X).GetSafeNormal(),false);
+                }
+            }
+        }
         const double Drop=WatchHorizon::Drop(X,Y);
         // Submerged vertices terminate below the interpolated ocean
         // surface, including the wider water cells on the far coast.
@@ -77,15 +115,7 @@ const int32 FirstColumn=[&]() -> int32
             V.Normal=(V.Normal+FVector(X,Y,0.)*(V.Normal.Z*Slope)).GetSafeNormal();
             V.Tangent=FProcMeshTangent(FVector(V.Normal.Z,0.,-V.Normal.X).GetSafeNormal(),false);
         }
-        FLinearColor Paint=FLinearColor::FromSRGBColor(FColor(P.R,P.G,P.B));
-        const bool Green=Paint.G>Paint.R*1.08f && Paint.G>Paint.B;
-        V.UV0=FVector2D(Green?1.:2.,0.);
-        if(Z<=-2.) Paint=FLinearColor::FromSRGBColor(FColor(138,139,113));
-        else if(Green && Z>4.5) Paint=Paint*1.02f+FLinearColor(.005f,.017f,.013f);
-        else if(Green) Paint=Paint*1.4f+FLinearColor(.007,.015,.006);
-        else Paint=Paint*.96f+FLinearColor(.018,.018,.014);
-        Paint.A=.87f;
-        V.Color=Paint.ToFColor(false);
+        HainanSurface(V,Paint,Z);
         Skin.SectionLocalBox+=V.Position;
     }
     for(int32 I=0;I<Info.Indices;++I) Skin.ProcIndexBuffer.Add(Map[Faces[I]]);

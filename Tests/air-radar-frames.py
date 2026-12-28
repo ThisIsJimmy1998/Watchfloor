@@ -1,7 +1,7 @@
 """Read an isolated -WatchFootprintQA -WatchRadarQA output directory only.
 
-Checks the original seed-42 game log, preserved track-up camera calibration
-and, by default, measured landmark translation between delivered PNGs.
+Checks the original seed-42 game log, oblique camera calibration
+and, by default, measured landmark reprojection between delivered PNGs.
 """
 import argparse
 import json
@@ -11,10 +11,12 @@ from pathlib import Path
 import re
 import struct
 
-TRACK = 233.1697270291188
+# Independent sensor geometry for both pans, recorded by the seed-42
+# simulation. Terrain registration must not be derived from the .view file.
+LOOKS = [(233.07077338544, 5.2727406401), (232.38430210953, 5.3077337563)]
 SPAN = 1400.
 EAST = 96.
-YAW = math.radians(TRACK)
+RANGE = SPAN*1.14
 
 
 def require(test, message):
@@ -48,21 +50,23 @@ def inspect_run(run):
             header = f.read(24)
             require(header[:8] == b'\x89PNG\r\n\x1a\n' and header[12:16] == b'IHDR', 'not a PNG')
             dims = struct.unpack('>II', header[16:])
-            require(dims in [(1600,900),(3840,2160),(1440,900)] and size in (None,dims), 'unexpected dimensions')
+            require(dims in [(1600,900),(3840,2160),(1440,900),(3456,2168)] and size in (None,dims), 'unexpected dimensions')
             size = dims
         require((shot['asset'],shot['pir'],shot['mode'],shot['availableAt'],shot['t']) ==
                 ('MQ9-1','PIR-3','SAR',10800,10800), 'shot identity or timing')
         require(not shot['orbital'] and not shot['bumped'] and shot['visible'] == 1, 'exposure status')
-        require(abs(shot['radarTrack'] - TRACK) < 1.e-6 and shot['extent']==SPAN, 'track or field')
+        bearing, dip = LOOKS[n]
+        require('radarTrack' not in shot and shot['projection']=='oblique' and shot['extent']==SPAN, 'projection or field')
+        require(abs(shot['azimuth']+180-bearing)<.002 and abs(shot['elevation']-dip)<.002, 'recorded geometry')
         aim = shot.get('aim',{'x':0,'z':0})
         require((aim['x'], aim['z']) == (n*EAST,0), 'aim')
         values = list(map(float, photo.with_suffix('.png.view').read_text().split()))
         require(len(values) == 6 and all(math.isfinite(v) for v in values),'invalid camera')
         height, pitch, fov, heading, east, south = values
-        require(abs(heading - TRACK)<.002 and abs(pitch+89.99)<.002, 'incorrect airborne radar bearing or elevation')
+        require(abs(heading - bearing)<.002 and abs(pitch+dip)<.002, 'incorrect airborne radar bearing or elevation')
         require(abs(east-n*EAST)<.05 and abs(south)<.05, 'incorrect pan')
-        span = 2*height*math.tan(math.radians(fov/2))
-        require(abs(span-SPAN)<.2 and abs(height-3080.)<.2, 'field or altitude')
+        span = 2*RANGE*math.tan(math.radians(fov/2))
+        require(abs(span-SPAN)<.2 and abs(height-RANGE*math.sin(math.radians(dip)))<.2, 'field or altitude')
         print('Calibration', photo.name, 'azimuth %.5f°, east %.3f m, south %.3f m, width %.3f m' % (heading,east,south,span))
     return images
 
@@ -71,27 +75,40 @@ def verify_pair(a,b):
     import numpy as np
     h,w = a.shape
     require(a.shape==b.shape,'image pair dimensions')
-    x0,y0 = round(w*.18),round(h*.20)
-    x1,y1 = w-x0,h-y0
-    av = a[y0:y1:4,x0:x1:4].astype(np.float64)
+    # Intersect the first camera's rays with the datum, then project the
+    # resulting world points into the second look. Oblique motion varies
+    # across the image, especially near the horizon.
+    y,x = np.mgrid[round(h*.38):round(h*.78):3,round(w*.2):round(w*.8):3]
+    yaw, dip = map(math.radians, LOOKS[0])
+    focal = w*RANGE/SPAN
+    v = (y+.5-h/2)/focal
+    forward = -RANGE*v/(math.sin(dip)+v*math.cos(dip))
+    right = (x+.5-w/2)*(RANGE+forward*math.cos(dip))/focal
+    east = right*math.cos(yaw)+forward*math.sin(yaw)-EAST
+    south = right*math.sin(yaw)-forward*math.cos(yaw)
+    yaw,dip = map(math.radians, LOOKS[1])
+    right = east*math.cos(yaw)+south*math.sin(yaw)
+    forward = east*math.sin(yaw)-south*math.cos(yaw)
+    scale = focal/(RANGE+forward*math.cos(dip))
+    u = np.rint(w/2-.5+right*scale).astype(int)
+    v = np.rint(h/2-.5-forward*scale*math.sin(dip)).astype(int)
+    valid = (u>=10)&(v>=10)&(u<w-10)&(v<h-10)
+    x,y,u,v=[z[valid] for z in (x,y,u,v)]
+    require(x.size>10000, 'insufficient overlap')
+    av = a[y,x].astype(np.float64)
     av -= av.mean()
     energy = (av*av).sum()
     require(energy > 9*av.size,'insufficient contrast')
-    def score(dx,dy):
-        target = b[y0+dy:y1+dy:4,x0+dx:x1+dx:4].astype(np.float64)
+    def score(xs,ys):
+        target = b[ys,xs].astype(np.float64)
         target -= target.mean()
         return (target*av).sum()/max(1.,math.sqrt((target*target).sum()*energy))
-    # Static landmarks move opposite the change of aim. Use the independent
-    # original sight axes, never the claimed bearing from the .view file.
-    expected = (-math.cos(YAW)*EAST*w/SPAN,math.sin(YAW)*EAST*w/SPAN)
-    x,y = (round(f) for f in expected)
-    tests = [(score(u,v),u,v) for u in range(x-5,x+6) for v in range(y-5,y+6)]
-    best,u,v = max(tests)
-    controls = [score(0,0),score(round(-EAST*w/SPAN),0),score(-x,-y),score(x,-y)]
-    print('Expected translation',tuple(round(f,2) for f in expected),'measured',(u,v),
-          'correlation %.3f, best wrong direction %.3f' % (best,max(controls)))
-    require(best>.45 and best>max(controls)+.12 and math.dist((u,v),expected)<4.5,
-            'landmarks do not follow track-up movement')
+    trials = [(score(u+i,v+j),i,j) for i in range(-5,6) for j in range(-5,6)]
+    best,i,j = max(trials)
+    controls = [score(x,y),score(x-round(EAST*w/SPAN),y),score(u,2*y-v)]
+    print('Residual', (i,j), 'correlation %.3f, best wrong direction %.3f' % (best,max(controls)))
+    require(best>.45 and best>max(controls)+.12 and math.hypot(i,j)<4.5,
+            'landmarks do not follow oblique movement')
 
 
 def main():
@@ -106,6 +123,18 @@ def main():
     os.environ.setdefault('OPENBLAS_NUM_THREADS','1')
     import numpy as np
     from PIL import Image,ImageFilter
+    from feed_pixels import check_clean, check_ready, shutter_box
+    if not __debug__:
+        raise SystemExit('Enable assertions for image verification.')
+    for i,path in enumerate(paths,1):
+        with Image.open(args.run/f'QA-{i:02}.png') as live, Image.open(path) as photo:
+            require(live.size==photo.size,'live feed and photo dimensions')
+            scale=min(live.width/1440,live.height/900)
+            x0,y0,x1,y1=shutter_box(round(live.width/scale))
+            offset=live.height-round(900*scale)
+            box=(round(x0*scale),offset+round(y0*scale),round(x1*scale),offset+round(y1*scale))
+            check_ready(np.asarray(live.crop(box).convert('RGB')))
+            check_clean(np.asarray(photo.crop(box).convert('RGB')))
     def read(path):
         with Image.open(path) as image:
             scale = min(1.,1600/image.width)
@@ -114,7 +143,7 @@ def main():
                 image = image.resize((round(image.width*scale),round(image.height*scale)),Image.Resampling.LANCZOS)
             return np.asarray(image.filter(ImageFilter.GaussianBlur(2)))
     verify_pair(*map(read,paths))
-    print('PASS real airborne radar pair at the original track-up heading')
+    print('PASS oblique airborne radar pair')
 
 
 if __name__=='__main__':

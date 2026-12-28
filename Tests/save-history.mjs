@@ -17,7 +17,7 @@ const json=path=>JSON.parse(text(path));
 const path=new URL('Rules/Engine/src/',root).href;
 const savedSource=old('saves.js').replaceAll("from './","from '"+path);
 const {checkShape,snapshot,summarise,fits}=await import('data:text/javascript;base64,'+Buffer.from(savedSource).toString('base64'));
-for(const key of ['game','scoring','timeline','geo']) assert.equal(text('Rules/Engine/src/'+key+'.js'),old(key+'.js'));
+for(const key of ['timeline','geo']) assert.equal(text('Rules/Engine/src/'+key+'.js'),old(key+'.js'));
 const main=old('main.js');
 assert.ok(main.includes('S.clock.setRate(DEFAULT_RATE);\n  S.highWater = save.high_water; S.clock.seek(save.high_water); S.clock.play();'));
 assert.ok(main.includes('returnToLatest(S.clock, S.highWater); updateUI(true); checkpoint(); S.clock.play()'));

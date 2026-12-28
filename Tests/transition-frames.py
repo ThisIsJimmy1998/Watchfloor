@@ -6,6 +6,7 @@ import re
 
 import numpy as np
 from PIL import Image
+from feed_pixels import check_clean, check_ready, shutter_box, shutter_levels, warning_box, warning_clock, warning_red
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('run', type=Path)
@@ -24,11 +25,6 @@ def pixels(source, box=None):
         if box:
             image = image.crop(tuple(round(c*scale) for c in box))
         return np.asarray(image.convert('RGB'), dtype=np.int16)
-
-
-def gold(frame, box):
-    r,g,b = np.moveaxis(pixels(frame, box), 2, 0)
-    return (r > 140) & (r > g+24) & (g > b+24)
 
 
 def read(path):
@@ -79,7 +75,8 @@ for n in (27,44,45):
     assert r['score']==22 and r['shots']==r['reports']==1 and r['t']==86400
 for box in ((0,0,1600,55),(0,840,1600,900)):
     strip = pixels(current / 'Frame-0001.png',box)
-    assert strip.mean()>50 and strip.std()>3, 'HUD bars in saved frame'
+    assert strip.mean()>50 and strip.std()>3, 'HUD in saved frame'
+check_clean(pixels(current/'Frame-0001.png',shutter_box()))
 assert np.abs(pixels(17,(100,170,945,690))-pixels(44,(100,170,945,690))).mean()<8, 'Replayed photograph differs'
 
 times = [14631.509,14669.509,14684.259,14684.509,14785,15001,15104.132,15104.133,15114.132,15135.132]
@@ -97,9 +94,14 @@ assert sum(abs(rows[36][k]-rows[37][k]) for k in ('lat','lon'))>.1
 assert np.abs(pixels(36,(250,180,1350,720))-pixels(37,(250,180,1350,720))).mean()>1, 'Ground track stopped'
 # The shutter changes between the last preview and first collection,
 # then becomes unavailable immediately after the final inclusive pass.
-shutter = (1328,832,1576,882)
+shutter = shutter_box()
 for a,b in ((30,31),(34,35)):
     assert np.abs(pixels(a,shutter)-pixels(b,shutter)).mean() > 1, (a,b,'shutter did not change')
+for n in (31,34):
+    check_ready(pixels(n,shutter))
+for n in (30,35):
+    core,_,_=shutter_levels(pixels(n,shutter))
+    assert (core<170).mean()>.95,(n,'shutter active outside pass')
 
 for n,remaining in enumerate((210,165,225,1),38):
     r = rows[n]
@@ -107,19 +109,20 @@ for n,remaining in enumerate((210,165,225,1),38):
     assert r['live'] and r['lostAt']==-1
     assert event['patrol']=='QRA-LS' and event['asset']==r['asset']=='MQ9-3'
     assert event['lossAt']-r['t']==remaining and bool(event.get('choice'))==(n>=40)
-for a,b,box in [(38,39,(860,578,939,614)),(40,41,(1460,750,1563,785))]:
-    x,y=gold(a,box),gold(b,box)
-    assert min(x.sum(),y.sum()) > 25*scale**2, (a,b,'countdown missing')
-    assert (x!=y).sum() > 10*scale**2, (a,b,'countdown unchanged')
+    if n<40:
+        check_ready(pixels(n,shutter))
+for a,b,pending in [(38,39,True),(40,41,False)]:
+    x,y=(warning_clock(pixels(i,warning_box(pending)),pending) for i in (a,b))
+    assert (x!=y).sum() > (100 if pending else 20)*scale**2, (a,b,'countdown unchanged')
 for n in (42,43):
     r=rows[n]
     assert not r['live'] and not r['capture'] and not r['intercept']
     assert r['state']=='lost' and r['asset']=='MQ9-3' and r['t']==r['lostAt']==15480
     assert np.count_nonzero(pixels(n,(610,534,990,636)).mean(axis=2)>138) > 400*scale**2
-    assert not gold(n,(1460,750,1563,785)).any()
+    assert not warning_red(pixels(n,(1467,753,1555,784))).any(), 'countdown after feed loss'
 center=(526,527,1074,649)
 assert np.abs(pixels(42,center)-pixels(43,center)).mean() < 1, 'Reloaded loss screen changed'
 assert np.abs(pixels(37,center)-pixels(42,center)).mean() > 2, 'Loss looks like orbital ground track'
 [call]=read(loss / 'Watch.txt')['record']['intercepts']
 assert (call['t'],call['choice'],call['responded'],call['lossAt'])==(15210,'proceed',15255,15480)
-print('Verified 45 frames, orbital shutter boundaries, revised countdown, actual loss, reload and score 22.')
+print('Verified 45 frames, orbital shutter boundaries, both red countdowns, actual loss, reload and score 22.')

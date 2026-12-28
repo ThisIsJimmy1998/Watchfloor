@@ -91,12 +91,13 @@ J FramePlace(const J& Ref,const FVector2D& P)
 
 FString Receipt(J Item,double Now,double Deadline)
 {
-    if(Item["action"].s()=="ESCALATE") return TEXT("LTIOV extension granted");
+    if(Item["action"].s()=="ESCALATE") return Item["adjudication"]["label"].str(TEXT("LTIOV extension granted"));
     if(Item["action"].s()=="WITHHOLD") return TEXT("Withheld");
     const J Delivery=Item["delivery"];
     if(Delivery["status"].s()!="delivered") return TEXT("Channel down   /   not delivered");
     const double At=Delivery["at"].n();
-    return FString(At>Now?TEXT("Due "):TEXT("Delivered "))+Clock(At)+(At>Deadline?TEXT("   LATE"):TEXT(""));
+    if(At>Now) return FString(TEXT("In transit   /   Due "))+(At>=wf::Day?TEXT("D2 "):TEXT(""))+Clock(FMath::Fmod(At,wf::Day));
+    return FString(TEXT("Delivered "))+Clock(At)+(At>Deadline?TEXT("   LATE"):TEXT(""));
 }
 }
 
@@ -184,6 +185,7 @@ void ACoralHUD::CloseWorksheetEditor(bool Apply)
 void ACoralHUD::EditWorksheet(const FString& Field,const FString& Initial)
 {
     auto* View=GetWorld()->GetGameViewport();
+    if(Game.now<Game.highWater) { Say(TEXT("Return to the latest time to edit.")); return; }
     if(!View || Work.Editor) return;
     Work.EditedKey=Field;
     const int Limit=Field==TEXT("Note")?600:Field==TEXT("Limitations")?240:1200;
@@ -495,7 +497,7 @@ void ACoralHUD::DrawWorksheet(float X,float Width)
         Fact(0,2,TEXT("Slant"),Data["slant"].str());
         Fact(1,2,TEXT("Cloud"),Data["cloud"].str());
         if(Data["sun"].has()) Fact(0,3,TEXT("Sun"),Data["sun"].str());
-        else if(Data["track"].has()) Fact(0,3,TEXT("Track up"),Data["track"].str());
+        else if(Data["track"].has()) Fact(0,3,TEXT("Flight track"),Data["track"].str());
         else Fact(0,3,TEXT("Taken"),Clock(ReadingB?Game.shots[ReferenceIndex].time:Record.time));
         if(!Aim.IsEmpty()) Fact(1,3,TEXT("Aim"),Aim);
         else Fact(1,3,TEXT("Task"),Q.data["level"].str());
@@ -511,7 +513,8 @@ void ACoralHUD::DrawWorksheet(float X,float Width)
     const FString Cloud=Data["sun"].has()?Data["cloud"].str()+TEXT(" CLOUD"):TEXT("CLOUD N/A");
     Label(Data["gsd"].str()+TEXT(" GSD  /  ")+Data["elevation"].str()+TEXT(" EL  /  ")+Cloud+
           TEXT("  /  ")+Q.data["level"].str().ToUpper(),X+10,228,14,Fog,2,0,Width-20);
-    auto& Finding=Work.Findings.FindOrAdd(Work.ImageID);
+    const bool History=Game.now<Game.highWater;
+    auto& Finding=History?Work.Historical:Work.Findings.FindOrAdd(Work.ImageID);
     const auto Rows=Work.Sheet["observables"].items();
     if(Rows.IsEmpty()) { Label(TEXT("No worksheet for this exposure."),X,281,17,Gold); return; }
     Work.Observation=FMath::Clamp(Work.Observation,0,Rows.Num()-1);
@@ -560,13 +563,14 @@ void ACoralHUD::DrawWorksheet(float X,float Width)
             Label(Value.Mid(BreakAt+1),Left+36,Top+19,14,Chosen?Teal:Paper,Chosen?5:0,0,Step-55);
         }
         else Label(Value,Left+36,Top+9,16,Chosen?Teal:Paper,Chosen?5:0,0,Step-55);
-        if(Tap(Left,Top,Step-7,38))
+        if(!History && Tap(Left,Top,Step-7,38))
         {
             Finding.Answers.Add(Key,Value);
             if(Work.Observation+1<Rows.Num()) ++Work.Observation;
         }
     }
-    if(Button(Finding.Note.IsEmpty()?TEXT("+   Analyst note"):TEXT("Edit note"),X,609,147,37))
+    if(History) Label(TEXT("Recorded note"),X,617,15,Fog);
+    else if(Button(Finding.Note.IsEmpty()?TEXT("+   Analyst note"):TEXT("Edit note"),X,609,147,37))
         EditWorksheet(TEXT("Note"),Finding.Note);
     Label(OneLine(Finding.Note).Left(38),X+164,617,15,Fog,0,0,Width-164);
     if(Game.pirs[Record.pir].moving)
@@ -600,6 +604,11 @@ void ACoralHUD::DrawWorksheet(float X,float Width)
         Label(Work.Fixes["readout"].str(),X,710,15,Fix.has()?Ice:Fog,0,0,Width);
     }
     else Label(Record.data["exploited"].b()?TEXT("Findings on file"):TEXT("Record every observation before filing."),X,675,16,Fog);
+    if(History)
+    {
+        Label(TEXT("Replay   /   Return to the latest time to edit findings."),X,H-152,16,Gold,5,0,Width);
+        return;
+    }
     const bool SaveOnly=Button(TEXT("Record findings"),X,H-163,158,49);
     const bool Send=Button(TEXT("Record and open the report    >"),X+166,H-163,Width-166,49,1,17);
     if(SaveOnly || Send)
@@ -635,10 +644,11 @@ void ACoralHUD::DrawReport()
     const float X=32, Width=FMath::Min(W*.48f,790.f)-X, Right=X+Width+54, Span=W-Right-X;
     if(Work.Subject!=Subject)
     {
+        Work.HistoricalDraft=FWatchDraft{};
         Work.Subject=Subject; Work.CiteOffset=Work.Scroll=Work.Tab=0;
         Work.ViewingReport.Reset(); Work.DraftTime=-1;
     }
-    auto& Draft=Work.Drafts.FindOrAdd(Subject);
+    auto& Draft=Game.now<Game.highWater?Work.HistoricalDraft:Work.Drafts.FindOrAdd(Subject);
     const int Count=int(Game.pirs.size());
     Label(Subject+TEXT("     /     ")+Utf(Q.title),X,100,23,Paper,1,0,Width-117);
     if(Button(TEXT("<"),X+Width-99,94,46,39) || Button(TEXT(">"),X+Width-46,94,46,39))
@@ -796,7 +806,7 @@ void ACoralHUD::DrawReport()
         if(Draft.Action==TEXT("ESCALATE"))
         {
             const J Check=Form["escalation"];
-            Label(Check["ok"].b()?TEXT("New LTIOV     ")+Clock(Check["deadline"].n()):Check["why"].str(),X,322,19,Gold,1,0,Width);
+            Label(Check["ok"].b()?(Game.state["command"].b()?TEXT("Requested LTIOV     "):TEXT("New LTIOV     "))+Clock(Check["deadline"].n()):Check["why"].str(),X,322,19,Gold,1,0,Width);
         }
         if(!Draft.Comment.IsEmpty()) SheetText(Draft.Comment,X,384,Width,238,Work.HistoryOffset);
     }
@@ -823,7 +833,9 @@ void ACoralHUD::DrawReport()
             {
                 const auto& R=Game.reports.back().data;
                 Work.ViewingReport=R["id"].str();
-                Say(Work.ViewingReport+TEXT("    /    ")+Receipt(R,Game.now,Game.pirs[Root].deadline));
+                if(R["adjudication"].object() && Cells.Online && !Cells.AtLimit())
+                    Say(TEXT("Extension request sent to White Cell."));
+                else Say(Work.ViewingReport+TEXT("    /    ")+Receipt(R,Game.now,Game.pirs[Root].deadline));
             }
         }
         else Say(Utf(Game.message));
@@ -882,7 +894,9 @@ void ACoralHUD::DrawReport()
         if(Work.Prior["id"].str()!=Work.ViewingReport)
             Work.Prior=Game.request(obj({{"op","report"},{"report",Work.ViewingReport},{"t",Game.now}}))["report"];
         const auto& Prior=Work.Prior;
-        Label(Work.ViewingReport+TEXT("    /    ")+Receipt(Prior,Game.now,Q.deadline),Right,171,16,Gold,1,0,Span-147);
+        const bool AwaitingWhite=Prior["adjudication"].object() && Prior["t"].n(-1)==Game.now &&
+            Cells.Pending && Cells.Ticket["field"].s()=="ruling";
+        Label(Work.ViewingReport+TEXT("    /    ")+(AwaitingWhite?TEXT("Awaiting White Cell"):Receipt(Prior,Game.now,Q.deadline)),Right,171,16,Gold,1,0,Span-147);
         SheetText(Prior["text"].str(),Right,216,Span,H-339,Work.Scroll);
     }
 }

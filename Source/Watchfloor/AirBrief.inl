@@ -51,7 +51,7 @@ void ACoralHUD::DrawAirBrief()
     if(ID.IsEmpty() || Index<0 || Index>=int(Game.assets.size())) return;
     const int Seconds=FMath::CeilToInt(Event["reportBy"].n()-Game.now);
     const auto Accent=Seconds<=300?Gold:Teal;
-    const float X=W-354,Y=177;
+    const float X=W-566,Y=177;
     Plate(X,Y,320,144,7,Ink(0x315068));
     Plate(X+1,Y+1,318,142,6,Ink(0x071522,.97f));
     Label(ID+TEXT("  ·  ")+Utf(Game.assets[Index].id)+TEXT("  ·  ")+Clock(Event["t"].n()),

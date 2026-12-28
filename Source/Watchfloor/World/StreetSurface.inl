@@ -5,6 +5,8 @@
     constexpr double Pitch=FFieldAtlas::Pitch, Centre=FFieldAtlas::Centre;
     FRandomStream Repairs(73119+Scene*17);
     int32 Faces=0;
+    FieldTracks::Network Paths;
+    if(Scene==0) Paths.Build(Survey.Roads.GetData(),Survey.Roads.Num());
     for(const auto& Route:Survey.Roads)
     {
         const FVector2D A(Route.X1,Route.Y1), B(Route.X2,Route.Y2);
@@ -22,6 +24,79 @@
         const bool Lines=Wide || (Half>=2.95 && Span>98. && Repairs.FRand()<.41f);
         const auto Project=[&](double U,double V){return A+Dir*U+Across*V;};
         const int32 Pieces=FMath::CeilToInt(Span/39.);
+        if(Scene==0 && Track)
+        {
+            // Farm access is worn into unpaved ground. Keep both tyre
+            // lines running through joints, fade into the actual field at
+            // dead ends and avoid a new length of road beyond the survey.
+            const int32 Index=int32(&Route-Survey.Roads.GetData());
+            Paths.Draw(Index,[&](FieldTracks::CrossSection P,FieldTracks::CrossSection Q)
+            {
+                auto Edge=[&](FieldTracks::CrossSection Section,double Side)
+                {
+                    const auto Pos=Section.p;
+                    const double R=Half*(.13+.87*Section.worn)*
+                        (1.+.16*Noise(Pos.x,Pos.y,18.));
+                    const double Dust=(.15+.48*Section.worn)*
+                        (1.+.64*Noise(Pos.x,Pos.y,9.));
+                    const double Width=R+(FMath::Abs(Side)>1.?Dust:0.);
+                    return FieldTracks::Vertex{Pos+Section.side*(Side<0.?-Width:Width),Side,Section.worn};
+                };
+                const auto Write=[&](const FieldTracks::Vertex* V,int Count,int I,int J)
+                {
+                    if(FMath::Abs(I)>=FFieldAtlas::NearX || FMath::Abs(J)>=FFieldAtlas::NearY) return;
+                    FVector Points[8];
+                    FVector2D Center(0.,0.);
+                    for(int K=0;K<Count;++K)
+                    {
+                        const auto At=V[K].p;
+                        if(Obstructs(At.x,At.y) || Shore(At.x,At.y)<12.) return;
+                        Center+=FVector2D(At.x,At.y);
+                        const double EdgeDrop=.023*(FMath::Abs(V[K].side)-1.);
+                        Points[K]={At.x,At.y,SurfaceHeight(At.x,At.y)+.052+Bias-FMath::Max(0.,EdgeDrop)};
+                    }
+                    if(Obstructs(Center.X/Count,Center.Y/Count)) return;
+                    int32 First=INDEX_NONE;
+                    for(int T=2;T<Count;++T)
+                    {
+                        const auto Plane=FVector::CrossProduct(Points[T-1]-Points[0],Points[T]-Points[0]);
+                        if(Plane.Z<.0002) continue;
+                        if(First==INDEX_NONE)
+                        {
+                            const auto Normal=Plane.GetSafeNormal();
+                            First=Land.P.Num();
+                            for(int K=0;K<Count;++K)
+                            {
+                                const double X=V[K].p.x,Y=V[K].p.y;
+                                const auto Field=Survey.Nearest(X,Y).Reflectance()*.84f;
+                                const float Silt=Ramp(1.,2.,FMath::Abs(V[K].side));
+                                const auto Dirt=Tint*(.94f+.33f*Noise(X,Y,13.)+.21f*Noise(X,Y,3.8));
+                                const float Use=(.18f+.82f*float(V[K].worn))*(1.f-.93f*Silt);
+                                Land.Vertex(Points[K],Normal,FMath::Lerp(Field,Dirt,Use),Rock,.94f);
+                                Land.UV.Last().Y=-3.+FMath::Clamp(V[K].side,-1.,1.);
+                            }
+                        }
+                        Land.Indices.Append({First,First+T,First+T-1});
+                        ++Faces;
+                    }
+                };
+                const double Sides[]={-2.,-1.,1.,2.};
+                for(int32 K=0;K<3;++K)
+                {
+                    const double L=Sides[K],R=Sides[K+1];
+                    FieldTracks::Drape(Edge(P,L),Edge(Q,L),Edge(Q,R),Edge(P,R),Centre,Pitch,Write);
+                }
+                if(Land.P.Num()>52000) Land.Flush(Stage.Get(),false);
+            });
+            // Keep the repair pattern on all other surveyed streets stable.
+            for(int32 K=0;K<Pieces;++K)
+            {
+                const auto Mid=Project(.5*((K?Span*K/Pieces:-.28)+(K+1==Pieces?Span+.28:Span*(K+1)/Pieces)),0.);
+                if(Mid.X> -160. && Mid.X<6040. && FMath::Abs(Mid.Y)<927.)
+                { Repairs.FRand(); Repairs.FRand(); }
+            }
+            continue;
+        }
         for(int32 Part=0;Part<Pieces;++Part)
         {
             const double Start=Part?Span*Part/Pieces:-.28;

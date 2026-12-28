@@ -1,6 +1,7 @@
 #include "CoralHUD.h"
 #include "Palette.h"
 #include "RadioDecode.h"
+#include "FeedAssignments.h"
 #include "Components/AudioComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/App.h"
@@ -178,7 +179,11 @@ void ACoralHUD::UpdateRadio()
     if(!Clean && !Challenge && !ShowAlert() && CollectorCursor==INDEX_NONE && !SensorInfo &&
        Wall<RadioHide && !RadioSubtitle.IsEmpty())
     {
-        Fill(W/2-405,H-189,810,40,Ink(0x06101a,.93f));
-        Label(RadioSubtitle,W/2,H-180,18,Paper,1,1,780);
+        // Keep the caption in the visible sensor area during tasking.
+        const float Clear=FeedMenu.Panel==FFeedMenu::EPanel::Orders ?
+            W-WatchAssignments::FLayout::PanelWidth(W)-16 : W;
+        const float Span=FMath::Min(810.f,Clear-36.f);
+        Fill((Clear-Span)/2,H-189,Span,40,Ink(0x06101a,.93f));
+        Label(RadioSubtitle,Clear/2,H-180,18,Paper,1,1,Span-30);
     }
 }

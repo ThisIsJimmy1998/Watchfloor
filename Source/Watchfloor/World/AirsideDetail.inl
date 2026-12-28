@@ -9,66 +9,10 @@ struct FAirsideDetail
     FFieldGeometry& Shell;
     FFieldGeometry& Deck;
     const FLinearColor Rim=Color(0x535853), Pane=Color(0x304248), Rubber=Color(0x282a27);
+    static constexpr int32 SheetRoof=8; // FFieldGeometry::Vertex, M_Solid
     const FLinearColor Lime=Color(0xd4ccad), Ochre=Color(0xcd973e), Ash=Color(0x8d887e);
 
-    // Tires with an axis across the vehicle. The recessed inner ring and
-    // tread cast real shadows even at a low sun angle.
-    void Tire(FVector At,double Radius,double Sign)
-    {
-        FVector Axle(0.,Sign*.18,0.);
-        for(int32 I=0;I<8;++I)
-        {
-            const double A=I*Tau/8., B=(I+1)*Tau/8.;
-            const FVector P(FMath::Cos(A)*Radius,0.,FMath::Sin(A)*Radius);
-            const FVector Q(FMath::Cos(B)*Radius,0.,FMath::Sin(B)*Radius);
-            const FVector Edge=At+Axle;
-            Shell.Quad(At+P,At+Q,Edge+Q,Edge+P,Rubber);
-            Shell.Quad(Edge+P,Edge+Q,Edge+Q*.45,Edge+P*.45,Rubber);
-        }
-        Shell.Block(At+Axle*.5,{Radius*.82,.18,Radius*.82},Ash);
-    }
-
-    void Van(double X,double Y,int32 Style)
-    {
-        const FLinearColor Body=Color(Style==1?0xc59c52:Style==2?0x808477:0xc8c9be);
-        for(double S:{-1.,1.}) for(double T:{-1.,1.})
-            Tire({X+S*1.62,Y+T*.78,.32},.38,T);
-        Shell.Block({X,Y,.74},{5.18,1.89,.53},Body);
-        Shell.Block({X+.55,Y,1.45},{1.95,1.76,.9},Pane);
-        Shell.Block({X+.57,Y,1.94},{2.13,1.86,.11},Body);
-        Shell.Block({X+2.,Y,1.11},{1.13,1.88,.26},Body);
-        Shell.Block({X+2.59,Y,.87},{.09,1.15,.39},Rubber);
-        Shell.Block({X-1.44,Y,1.04},{2.,1.62,.09},Rim);
-        for(double S:{-1.,1.})
-        {
-            Shell.Block({X-1.43,Y+.89*S,1.21},{2.26,.13,.43},Body);
-            Shell.Block({X-.38,Y+.87*S,1.49},{.17,.11,.93},Body);
-            Shell.Block({X+2.58,Y+.75*S,.95},{.13,.32,.18},Lime);
-        }
-        Shell.Block({X-2.51,Y,1.2},{.14,1.76,.44},Body);
-        Shell.Block({X+.52,Y,2.06},{.22,.69,.15},Ochre);
-    }
-
-    void Cart(double X,double Y,bool Covered)
-    {
-        for(double S:{-1.,1.}) for(double T:{-1.,1.})
-            Tire({X+S*.88,Y+T*.53,.21},.28,T);
-        Shell.Block({X,Y,.58},{2.82,1.52,.27},Rim);
-        Shell.Block({X,Y,.75},{2.89,1.54,.09},Ochre);
-        Shell.Block({X+2.04,Y,.52},{1.42,.12,.12},Rim);
-        if(Covered)
-        {
-            Shell.Block({X,Y,1.23},{2.55,1.4,.98},Color(0x77796c));
-            for(double S:{-1.,1.})
-                Shell.Block({X-.4,Y+.71*S,1.34},{1.18,.05,.49},Rubber);
-            Shell.Block({X,Y,1.76},{2.68,1.47,.11},Ash);
-        }
-        else
-        {
-            Shell.Block({X+.47,Y,1.23},{1.39,1.19,.94},Color(0xa28b69));
-            Shell.Block({X-.83,Y,1.12},{.97,1.29,.73},Color(0x867967));
-        }
-    }
+#include "GroundSupport.inl"
 
     void Vent(double X,double Y,double Bottom,double H)
     {
@@ -111,7 +55,7 @@ struct FAirsideDetail
             const double ZA=Crown(A-X), ZB=Crown(B-X);
             const float Fade=Stream.FRandRange(.88f,1.06f);
             const auto Tint=Sheet*Fade;
-            Shell.Quad({A,Face-.52,ZA},{B,Face-.52,ZB},{B,Rear+.52,ZB},{A,Rear+.52,ZA},Tint,Paint,.64f);
+            Shell.Quad({A,Face-.52,ZA},{B,Face-.52,ZB},{B,Rear+.52,ZB},{A,Rear+.52,ZA},Tint,SheetRoof,.64f);
             // Shallow folded ribs cast a shadow without extra mesh sections.
             if(I>0)
             {
@@ -188,13 +132,14 @@ struct FAirsideDetail
             Deck.Rect({U,Face-6.7,-.043},Wing-1.,5.7,Ash,Paving);
             Deck.Rect({U,Face-9.39,-.028},Wing-1.,.18,Ochre,Paint);
         }
-        if(Style!=2) Van(X-Half-Wing*.5,Face-6.7,Style);
-        if(Style!=0) Cart(X+Half+Wing*.5,Face-6.7,Style==2);
+        if(Style!=2) Van(X-Half-Wing*.5,Face-6.7,Style,-.043);
+        if(Style!=0) Cart(X+Half+Wing*.5,Face-6.7,Style==2,-.043);
     }
 
     // Differential oxidation across sheet seams, raised ridge, eave drip
     // rails, louvered upper windows and an overhanging service canopy.
-    void Workshop(double X,double Y,double Width,double Depth,double WallH,int32 Field,float Weather)
+    void Workshop(double X,double Y,double Width,double Depth,double WallH,int32 Field,float Weather,
+                  double Forecourt=-.086)
     {
         FRandomStream Stream(FMath::RoundToInt(X*79.+Y*13.));
         const int32 Style=Stream.RandRange(0,4);
@@ -226,7 +171,7 @@ struct FAirsideDetail
                 const float Value=Stream.FRandRange(.79f,1.13f);
                 const FLinearColor Panel=I%11==3 && Style%2==1?Pane:Sheet*Value;
                 const double A=S<0.?V:U, B=S<0.?U:V;
-                Shell.Quad({A,Y,H+Bank},{B,Y,H+Bank},{B,Edge,H},{A,Edge,H},Panel,Paint,.54f);
+                Shell.Quad({A,Y,H+Bank},{B,Y,H+Bank},{B,Edge,H},{A,Edge,H},Panel,SheetRoof,.54f);
                 // The upturned standing seam shares both slopes' pitch.
                 Shell.Quad({U,Y,H+Bank},{U,Edge,H},{U+.06,Edge,H+.08},{U+.06,Y,H+Bank+.08},Sheet*.7f);
             }
@@ -267,8 +212,12 @@ struct FAirsideDetail
             Deck.Rect({Bay+S*.15*Width,Face+6.*Front,-.039},.21,10.8,Lime,Paint);
         }
         Deck.Rect({Bay,Face+10.73*Front,-.038},Width*.30,.15,Ochre,Paint);
-        if(Style!=2) Van(Office,Face+6.1*Front,Style);
-        if(Style!=0) Cart(Bay+Off*7.5,Face+3.4*Front,Style==2);
+        if(Style!=2) Van(Office,Face+6.1*Front,Style,Forecourt);
+        // The eastern Basa infill is only 1.5 m wider per side. Keep the
+        // outer dolly tyre clear of its step down to the workshop plinth.
+        const double CartLimit=L+1.5-.99-.47*L;
+        const double CartOffset=Forecourt==-.081 && CartLimit<7.5 ? CartLimit : 7.5;
+        if(Style!=0) Cart(Bay+Off*CartOffset,Face+3.4*Front,Style==2,Forecourt);
         if(Style==0 || Style==4)
             Shell.Drum({X-Off*(L+2.3),Y,1.35},1.24,2.88,Color(0x526e7d),12);
     }
@@ -347,7 +296,7 @@ struct FAirsideDetail
         {
             const double U=-Half+2.*Half*I/16., V=U+2.*Half/16.;
             const auto Zinc=Color(0x92999b)*(I%3==1?.83f:.98f);
-            Shell.Quad(Edge(U,-D),Edge(V,-D),Edge(V,D),Edge(U,D),Zinc,Paint,.48f);
+            Shell.Quad(Edge(U,-D),Edge(V,-D),Edge(V,D),Edge(U,D),Zinc,SheetRoof,.48f);
             for(double S:{-1.,1.})
             {
                 Shell.Quad(Edge(U,S*D),Edge(V,S*D),Edge(V,S*D,-.32),Edge(U,S*D,-.32),Rim);
@@ -364,7 +313,7 @@ struct FAirsideDetail
             }
         }
         Deck.Rect({X,Y+7.,-.026},.18,43.,Ochre,Paint);
-        if(Occupied) Cart(X+7.,Y-9.,true);
+        if(Occupied) Cart(X+7.,Y-9.,true,-.048);
     }
 
     // A shared vertex at each sample lets tyre deposits fade into the

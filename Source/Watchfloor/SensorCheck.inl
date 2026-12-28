@@ -18,9 +18,29 @@ void ACoralHUD::RunSensorCheck()
     if(FScreenshotRequest::IsScreenshotRequested()) return;
     if(++PreviewFrame==1) ++PreviewStep;
     const int N=PreviewStep;
+    if(FParse::Param(FCommandLine::Get(),TEXT("WatchInterceptQA")))
+    {
+#include "InterceptCheck.inl"
+        return;
+    }
+    if(FParse::Param(FCommandLine::Get(),TEXT("WatchDragQA")))
+    {
+#include "DragCheck.inl"
+        return;
+    }
     if(FParse::Param(FCommandLine::Get(),TEXT("WatchSteeringQA")))
     {
 #include "SteeringCheck.inl"
+        return;
+    }
+    if(FParse::Param(FCommandLine::Get(),TEXT("WatchTaxiQA")))
+    {
+#include "TaxiCheck.inl"
+        return;
+    }
+    if(FParse::Param(FCommandLine::Get(),TEXT("WatchBasaDepartureQA")))
+    {
+#include "BasaDepartureCheck.inl"
         return;
     }
     if(FParse::Param(FCommandLine::Get(),TEXT("WatchDuskQA")))
@@ -43,14 +63,14 @@ void ACoralHUD::RunSensorCheck()
         {Keys::LeftMouseButton,77,186},                       // 15 open info
         {Keys::LeftMouseButton,168,186},                      // 16 close guide
         {Keys::LeftMouseButton,330,232},                      // 17 dismiss detail
-        {Keys::LeftMouseButton,W-350,35},                     // 18 close grid
+        {Keys::LeftMouseButton,W*.5f-134,H-72},                     // 18 close grid
         {Keys::Period}, {Keys::I},                            // 19–20 PIR-2, dazzle detail
-        {Keys::LeftMouseButton,W*.45f-31,34},                 // 21 PIR-2b
-        {Keys::Comma}, {Keys::LeftMouseButton,350,34},        // 22–23 PIR-2 then PIR-3
+        {Keys::LeftMouseButton,114,H-61},                 // 21 PIR-2b
+        {Keys::Comma}, {Keys::LeftMouseButton,66,H-61},        // 22–23 PIR-2 then PIR-3
         {Keys::Tab}, {Keys::Left}, {Keys::Down}, {Keys::Enter},// 24–27 switch to MQ9-3
         {Keys::B},                                            // 28 no site frame on field
         {Keys::Tab}, {Keys::Right}, {Keys::Up}, {Keys::Enter},// 29–32 back to LEGION-6
-        {Keys::LeftMouseButton,235,34},                       // 33 open picker
+        {Keys::LeftMouseButton,235,60},                       // 33 open picker
         {Keys::LeftMouseButton,130,354},                      // 34 dismiss outside
         {Keys::B}, {Keys::G}, {Keys::H}, {Keys::H},           // 35–38 guide, grid, clean, restore
         {Keys::Invalid}, {Keys::Escape}                       // 39–40 low light, close detail

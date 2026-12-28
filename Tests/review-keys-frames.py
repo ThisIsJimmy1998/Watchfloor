@@ -6,6 +6,7 @@ import re
 
 import numpy as np
 from PIL import Image
+from feed_pixels import check_clean, check_ready, shutter_box
 
 if not __debug__:
     raise RuntimeError('Assertions must be enabled')
@@ -107,8 +108,11 @@ with Image.open(photo) as source:
                 errors.append(compare_photo(source,image,zoom,pan))
             elif n==1:
                 # The shutter removes the player controls from the full PNG.
-                bar=bounds(0,0,1600,60)
+                bar=bounds(43,33,265,55)
                 assert np.abs(signature(source,bar)-signature(image,bar)).mean()>10
+                box=tuple(round(k*scale) for k in shutter_box())
+                check_ready(np.asarray(image.crop(box).convert('RGB')))
+                check_clean(np.asarray(source.crop(box).convert('RGB')))
 assert len(scores)==1
 with Image.open(run/'QA-05.png') as before, Image.open(run/'QA-06.png') as after:
     error=pan_error(before,after,60)

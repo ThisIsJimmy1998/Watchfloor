@@ -32,7 +32,7 @@ for n,t in enumerate([46679,46680,46896,48479,48480,46896,46896,46896,46896,4689
             assert image.size==(3840,2160),(n,'expected 4K contact frame',image.size)
         w=round(image.width*900/image.height)
         rgb=np.asarray(image.convert('RGB').resize((w,900),Image.Resampling.BOX),np.int16)
-    card=rgb[177:321,w-354:w-34]
+    card=rgb[177:321,w-566:w-246]
     button=card[98:124,159:298]
     cyan=(button[:,:,1]>172)&(button[:,:,2]>155)&(button[:,:,1]-button[:,:,0]>25)
     if active:

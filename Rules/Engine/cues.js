@@ -6,6 +6,12 @@ import {eventIndex} from './src/timeline.js';
 import {requirementId} from './src/tracks.js';
 import {dtg} from './src/geo.js';
 
+// Change presentation only. Original event titles are part of saved cue keys.
+export function eventTitle(event) {
+  return event.kind === 'inject' && event.title.endsWith(' to the decision')
+    ? 'J2 · Reporting status' : event.title;
+}
+
 // These predicates and time boundaries come from the original workflow.js.
 function reportLate({latest, pir}) {
   if (!latest) return false;
@@ -135,7 +141,7 @@ export function watchCues(w, game) {
     }
     if (c.kind === 'delivery') return {tone:'blue',title:shot+' delivered',
       detail:`Commercial imagery, ${pir}, in the library.`,actions:['exploit']};
-    const result = {title:e.title,detail:e.detail,tone:'blue',actions:[]};
+    const result = {title:eventTitle(e),detail:e.detail,tone:'blue',actions:[]};
     if (e.kind === 'air_contact') {
       if (!game.log.airReports?.some(r => r.contact === e.contact && r.t <= now))
         result.actions.push('reportAirContact');
@@ -168,6 +174,13 @@ export function watchCues(w, game) {
     }
     if (a.crew && !crewNoticeActive(sim(),a.crew,t)) return null;
     const {crew,...view} = a;
+    // A held notice may already be open when White's response arrives.
+    // Re-read the matching event even at a paused, unchanged timestamp.
+    if (game.log.agents?.length && a.eventKind) {
+      const current = cueList().find(c => c.key === a.key);
+      if (!current && game.log.command === 1) return null;
+      if (current?.event?.agent) view.detail = current.event.detail;
+    }
     return view;
   }
 
@@ -182,7 +195,7 @@ export function watchCues(w, game) {
     return {cue,nextCue:cues[i]?.t ?? w.duration,nextPlan:S.planTimes[eventIndex(S.planTimes,t)]?.t ?? w.duration};
   }
 
-  function choose({mode,t,from=t,high=from,hold={},saved={}}) {
+  function choose({mode,t,from=t,high=from,hold={},saved={},limit}) {
     const options = {passes:'all',events:true,...hold};
     const cues = cueList();
     if (mode === 'restore') {
@@ -195,6 +208,12 @@ export function watchCues(w, game) {
     } else if (mode === 'manual') {
       const c = cues.find(x => x.t >= high && !S.raised.has(x.key) && holds(x,options));
       t = c ? c.t : w.duration;
+      // A model decision may change the next eligible cue. Do not mark it
+      // raised before that decision, even when both occur at the same time.
+      if (Number.isFinite(limit) && limit >= high && limit < w.duration && limit <= t) {
+        S.alert = null;
+        return {t:limit, deferred:true, ...status(limit)};
+      }
       if (c) raise(c,t);
       else S.alert = null;
     } else if (mode === 'auto') {
@@ -204,6 +223,8 @@ export function watchCues(w, game) {
         let chosen;
         for (let i = eventIndex(cues,from,true); i < cues.length && cues[i].t <= t; i++) {
           const c = cues[i];
+          // Wait for the live decision. The next tick includes this instant again.
+          if (Number.isFinite(limit) && limit >= high && c.t >= limit) break;
           if (S.raised.has(c.key) || !holds(c,options)) continue;
           if (!chosen || c.event?.kind === 'air_contact') chosen = c;
           if (c.event?.kind === 'air_result') { chosen = c; break; }

@@ -1,6 +1,6 @@
 // Air traffic in the exercise. Every route is sampled in watch seconds,
 // including ingress and egress. It has no dependency on the active camera.
-import {roll, destination} from './geo.js';
+import {roll, destination, toward, km, bearing} from './geo.js';
 
 const DEG=180/Math.PI;
 const TWO=Math.PI*2;
@@ -59,13 +59,26 @@ function placeOf(f,p) {
   return destination(f.centre,Math.atan2(p.e,p.n)*DEG,Math.hypot(p.e,p.n));
 }
 
+// An already airborne flight moves from the exact point where the old
+// patrol ended to the entry point of its new orbit. Earlier frames never
+// depend on a later reassignment.
+function transferAt(f,t) {
+  const entry=placeOf(f,trace(f,f.from));
+  return toward(f.transfer,entry,km(f.transfer,entry)*(t-f.start)/(f.from-f.start));
+}
+
 export function scoutPosition(f,t) {
   if (t<f.start || t>=f.end) return null;
-  return {...placeOf(f,trace(f,t)),alt:f.alt};
+  return {...(f.transfer && t<f.from ? transferAt(f,t) : placeOf(f,trace(f,t))),alt:f.alt};
 }
 
 export function scoutAt(f,t) {
   if (t<f.start || t>=f.end) return null;
+  if (f.transfer && t<f.from) {
+    const place=transferAt(f,t);
+    return {...place,id:f.id,side:'red',role:'patrol',type:f.type,alt:f.alt,bank:0,
+      heading:bearing(place,placeOf(f,trace(f,f.from))),phase:'inbound'};
+  }
   const p=trace(f,t),a=trace(f,t-.25),b=trace(f,t+.25);
   const place=placeOf(f,p);
   return {...place,id:f.id,side:'red',role:f.type==='PATROL'?'patrol':'scout',type:f.type,alt:f.alt,bank:p.bank,

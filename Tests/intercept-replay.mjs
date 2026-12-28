@@ -1,6 +1,7 @@
 // From the native root, run node Tests/intercept-replay.mjs Saved/QA/Standard42.json
 // Use the generated watch, whose pass geometry and sky differ from the old November fixture.
-// The expected outcomes are from the original 98f2c95 game and shutter with this same seed.
+// Flight and shutter outcomes come from 98f2c95. The watch earns partial
+// coverage of one priority-one PIR and no corroboration without a report.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInThisContext} from 'node:vm';
@@ -65,8 +66,8 @@ for(const events of [true,false]) {
     assert.deepEqual(saved(),pending);
 }
 for(const [choice,when,end,expected] of [
-    ['proceed',15210,15420,18],['proceed',15255,15480,18],
-    ['retask',15255,15420,19],[null,15420,15420,18]
+    ['proceed',15210,15420,14],['proceed',15255,15480,14],
+    ['retask',15255,15420,15],[null,15420,15420,14]
 ]) {
     ask('open',{world,save:pending,t});
     assert.deepEqual(read(t,true).intercept,call);
@@ -99,6 +100,9 @@ for(const [choice,when,end,expected] of [
     assert.equal(crew(finish).phase,withdraw?'parked':'lost');
     assert.equal(finish.score,expected);
     const assessment=ask('assess',{t:86400});
+    assert.equal(assessment.tradecraft,0);
+    assert.equal(assessment.components.find(c=>c.key==='strategy').points,.6);
+    assert.equal(assessment.components.find(c=>c.key==='preservation').points,withdraw?5:4.3);
     ask('open',{world,save:decided,t:86400});
     const historical=read(t-.001);
     assert.equal(historical.intercept,null);

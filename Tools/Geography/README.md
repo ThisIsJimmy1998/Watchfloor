@@ -1,6 +1,6 @@
 # Local terrain
 
-The native player reads nine local terrain grids, nine colour textures, three airfield canopy grids, additional harbour and island vegetation and detailed Guam cliff elevations. No network, access token or original reference folder is needed to play.
+The native player reads nine local terrain grids, nine base colour textures, two wider Hainan land textures, three airfield canopy grids, additional harbour and island vegetation and detailed Guam cliff elevations. No network, access token or original reference folder is needed to play.
 
 ## Source and scale
 
@@ -83,7 +83,7 @@ In the native player choose **Airfield review** from the title screen. Select **
 
 The three overhead test frames are diagnostic. They hide cloud and fog and remove camera roll after the scored watch. The airborne camera, visibility rules, flight times and player controls are unchanged. Run the packaged test followed by `Tests/gallery.sh` with NumPy and Pillow available to copy the frames to `Review/Overviews`. Normal views remain in `Review`. Regenerate the bookmarks with `python Tools/Geography/compare.py` and validate them with `python Tests/survey.py`. The game never reads a KML file or requests imagery from Google Earth.
 
-The Philippines grids use observations from several dates. The Basa channel follows inland WorldCover water cells on the existing terrain triangles. A narrow fringe blends into the gravel. Water height follows the local mesh and does not model floods, tides or seasonal changes. The seasonal tones, roof finishes, facade details, service courts and vehicles are estimates. The comparison images are suitable for visual checks at the neighbourhood scale.
+The Philippines grids use observations from several dates. The Basa channel uses a smooth contour of inland WorldCover water samples. The historical colour mosaic helps distinguish exposed sediment. A buffer excludes roads, and a shallow fringe blends into the gravel. These sources cannot establish the seasonal water level on a specific day. Water height follows the local mesh and does not model floods, tides or seasonal changes. The seasonal tones, roof finishes, facade details, service courts and vehicles are estimates. The comparison images are suitable for visual checks at the neighbourhood scale.
 
 ### Comparing the coastline
 
@@ -99,6 +99,14 @@ Compare the shapes of the lagoons, the slope of the land and the transition from
 ### Terrain and woodland detail
 
 The ridge files (`.wfp`) store the difference between the regional mesh and the sampled relief. Their outer edges join the surrounding terrain at its original heights. [ridges.py](ridges.py) rebuilds these patches without exaggerating the heights. At Basco, [basco.py](basco.py) prepares the mapped lots, vegetation and roads in `.wfb`. For the two Hainan coastlines, [hainan_edge.py](hainan_edge.py) extends the ground across the old tile boundary. [hainan.py](hainan.py) and [hainan_grove.py](hainan_grove.py) place the undergrowth and tree canopies in `.wfh` and `.wfg`. The canopy estimates constrain the height and spacing. Individual tree positions, building materials and roof shapes are illustrative.
+
+The two Hainan background meshes use the same land shading as their harbour grids. The baker resamples elevation and colour on shorter triangle edges near the bays and up to 13 km inland. It filters the tidal mask on a 12 m grid so banks can cross between vertices. The ports keep the original shared vertices, and the more distant mountains keep the wider spacing. These adjustments affect the rendered coast only.
+
+The land textures at Yulin and Yalong Bay cover 24,576 m on each side, starting at local east −13,056 m and south −15,360 m. Each 4,096 × 4,096 texture samples the archived satellite colour at a 6 m pitch. The source has roughly 10 m spacing. The original harbour textures supply the canopy detail at the centre and blend into the wider view near their edges. Water keeps the original charts.
+
+A full coastal bake produces both inland textures. To rebuild them separately, keep `Saved/Survey/T_Yulin.jpg` and `Saved/Survey/T_YulinWest.jpg` from the original coastal bake, then run `python Tools/Geography/coastal_survey.py --hainan-land-only`. Import `T_YulinLand.jpg` and `T_YulinWestLand.jpg` from the same directory with [import_survey.py](../Art/import_survey.py). Run `python Tests/survey.py` after importing.
+
+From the project root, use the geography environment and archived tiles to run `python Tools/Geography/hainan_edge.py`. Run `python Tests/validate_hainan_edge.py` with NumPy to check both meshes without the source tiles. It verifies the shared edges, triangle winding, dry slopes and tidal spacing in the wide sensor view, and checks that the second harbour stays clear of the first harbour’s background relief.
 
 [reef_shelf.py](reef_shelf.py) extends the Fiery Cross water mesh to the northeast and filters the outlying samples at the spacing of the rendered mesh. Use **C** inside the title screen review to inspect it. [OffshoreViews.kml](../../Review/OffshoreViews.kml) covers three more ocean locations. The original exercise uses an invented island setting in open water for the channel scenario. Keep its appearance separate from any geographic comparison.
 

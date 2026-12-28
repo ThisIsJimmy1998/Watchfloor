@@ -23,7 +23,7 @@ if(TransitionQA && FParse::Param(FCommandLine::Get(),TEXT("WatchRetaskQA")))
                 TEXT("no unseen challenge on exit"))) return;
             Advance(15210.); OpenSensor(Asset); break;
         case 2: Advance(15255.); break;
-        case 3: MX=W*.5f+136; MY=H*.5f+70; Click=true; break;
+        case 3: MX=W*.5f+167; MY=H-173; Click=true; break;
         case 4: MX=W-86; MY=114; Click=true; break;
         case 5: Advance(15480.); SaveGame(); break;
         case 6:

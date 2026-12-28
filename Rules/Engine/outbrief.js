@@ -9,11 +9,16 @@ import {supportOf, findCollector, TIER_TEXT, tierOf} from './src/sensors.js';
 import {READINGS, partOfShot} from './src/reporting.js';
 import {answerKey} from './src/target-data.js';
 import {reportsAt, redStages} from './src/game.js';
+import {agentCounts, redReason, redSource} from './src/agent-cells.js';
 
 // The Red commander's day by the stages he passed through, each with the orders he gave in it.
 function stagesOf(world, sim) {
   const at = redStages(world), edges = [0, at.blind, at.deny, world.duration];
   return world.doctrine.stages.slice(0, 3).map((st, i) => ({...st, from: edges[i], until: edges[i + 1], orders: sim.red.filter(r => r.stage === st.key)}));
+}
+
+function orderCount(log,orders) {
+  return log?.command === 1 ? orders.reduce((n,o)=>n+o.moves.length,0) : orders.length;
 }
 
 // Final-only native view of the same orders as the printable outbrief.
@@ -22,11 +27,13 @@ export function redOrders(world,game,t) {
   if(t!==world.duration) throw new Error('The watch is still running.');
   const {role,objective}=world.doctrine.commander;
   return {role,objective,reviews:game.sim.reviews,capacity:world.meta.red_capacity,
+    counts:game.log?.agents?.length ? agentCounts(game.log,t) : undefined,
     stages:stagesOf(world,game.sim).map(({name,intent,from,until,orders})=>({
-      name,intent,from:dtg(from),until:dtg(until),count:orders.length,
+      name,intent,from:dtg(from),until:dtg(until),count:orderCount(game.log,orders),
       estimate:orders.length?orders[0].estimate.lines.join(' '):'',
       moves:orders.flatMap(order=>order.moves.map(({label,target,rationale,effect})=>({
-        issued:dtg(order.t),label,target:String(target),rationale,effect
+        issued:dtg(order.t),label,target:String(target),rationale:redReason(game.log,order,rationale),effect,
+        source:redSource(game.log,order.t) || undefined
       })))
     }))};
 }
@@ -89,7 +96,7 @@ function outbriefHtml(world, game, t) {
   const score = `<section class="ob-score"><div class="ob-total"><strong>${a.score}</strong><span>/ 100</span><b>${esc(a.band)}</b></div>
     <div class="ob-split"><span>Analytic tradecraft <b>${a.tradecraft} / 60</b></span><span>Collection management <b>${a.collection} / 40</b></span></div>
     ${groups.map(g => `<table><caption>${esc(g)}</caption><tbody>${a.components.filter(c => c.group === g).map(c =>
-      `<tr><td><b>${esc(c.name)}</b><small>${esc(c.standard)} · ${esc(c.measures)}</small></td><td><i style="--rate:${Math.round(c.rate * 100)}%"></i></td><td>${c.points} / ${c.weight}</td><td>${esc(c.detail)}</td></tr>`).join('')}</tbody></table>`).join('')}
+      `<tr><td><b>${esc(c.name)}</b><small>${esc(c.standard)} · ${esc(c.measures)}</small></td><td><i style="--rate:${Math.round(c.rate * 100)}%"></i></td><td>${c.points} / ${c.weight}</td><td>${esc(c.detail)}<small class="ob-tip">${esc(c.tip)}</small></td></tr>`).join('')}</tbody></table>`).join('')}
     <p class="wf-explainer">Each report is judged against what the imagery it cites can support, never against ground truth the analyst could not have seen. The weights are a design choice of the trainer, not part of any standard.</p></section>`;
   const reqs = a.requirements.map(r => {
     const truth = groundTruth(r.pir), rep = r.latest;
@@ -121,13 +128,17 @@ function outbriefHtml(world, game, t) {
   const red = `<section class="ob-red"><h3>The Red Cell: what the commander did, and why</h3><p class="wf-explainer">${esc(world.doctrine.commander.role)}. ${esc(world.doctrine.commander.objective)}</p>
     <p class="wf-explainer">Red reviewed the situation ${esc(sim.reviews)} times during the watch and could prepare or carry out ${esc(world.meta.red_capacity)} measures at once. The times below show when the commander issued each order. Its effects begin after a delay.</p>
     ${pictureHtml(world,sim.redWatch,esc)}
-    ${stagesOf(world, sim).map(st => `<article><header><b>${esc(st.name)} · ${dtg(st.from)} to ${dtg(st.until)}</b><span>${st.orders.length} order${st.orders.length === 1 ? '' : 's'}</span></header><p>${esc(st.intent)}</p>
+    ${stagesOf(world, sim).map(st => `<article><header><b>${esc(st.name)} · ${dtg(st.from)} to ${dtg(st.until)}</b><span>${orderCount(game.log,st.orders)} order${orderCount(game.log,st.orders) === 1 ? '' : 's'}</span></header><p>${esc(st.intent)}</p>
       ${st.orders.length ? `<p class="ob-est">${st.orders[0].estimate.lines.map(esc).join(' ')}</p>` : ''}
-      <ul>${st.orders.flatMap(p => p.moves.map(m => `<li><b>${dtg(p.t).slice(3)} · ${esc(m.label)}</b> · ${esc(String(m.target))}<small>${esc(m.rationale)}</small><i>${esc(m.effect)}</i></li>`)).join('') || '<li>No order.</li>'}</ul></article>`).join('')}
+      <ul>${st.orders.flatMap(p => p.moves.map(m => `<li><b>${dtg(p.t).slice(3)} · ${esc(m.label)}</b> · ${esc(String(m.target))}<small>${esc(redReason(game.log,p,m.rationale))}</small><i>${esc(m.effect)}</i></li>`)).join('') || '<li>No order.</li>'}</ul></article>`).join('')}
     <p class="wf-explainer">Red also followed public orbits, its own forces and the channels used for Blue reports. Doctrine draws on ${world.doctrine.sources.map(esc).join(', ')}.</p></section>`;
+  const rulings = sim.events.filter(e => e.caseId && e.reason);
+  const white = rulings.length ? '<section class="ob-air"><h3>White Cell rulings</h3><ul>' +
+    rulings.map(e => '<li><time>' + dtg(e.t) + '</time> <b>' + esc(e.title) + '</b> ' +
+      esc(e.detail).replaceAll('\n','<br>') + '</li>').join('') + '</ul></section>' : '';
   const losses = sim.events.filter(e => ['aircraft_lost', 'aircraft_damaged', 'turned_away'].includes(e.kind));
   const air = losses.length ? `<section class="ob-air"><h3>Aircraft</h3><ul>${losses.map(e => `<li><time>${dtg(e.t)}</time> <b>${esc(e.title)}</b> ${esc(e.detail)}${e.risk ? `<small>${esc(e.risk.why)}</small>` : ''}</li>`).join('')}</ul></section>` : '';
-  return score + `<section class="ob-reqs"><h3>Every requirement against what was really there</h3>${reqs}</section>` + air + red;
+  return score + `<section class="ob-reqs"><h3>Every requirement against what was really there</h3>${reqs}</section>` + air + red + white;
 }
 
 // A self-contained page of the outbrief, for printing or keeping.
@@ -142,6 +153,6 @@ export function printableOutbrief(world, game, t) {
     .ob-req header{display:flex;gap:10px;align-items:baseline}.ob-req time{margin-left:auto}.ob-truth{background:#f3f6f8;padding:8px 12px;margin:8px 0}.ob-key span{display:block}
     i.ok{color:#1d7a46}i.miss{color:#a13a2a}.ob-red li i{display:block;color:#5b6b76}pre{overflow-wrap:anywhere;white-space:pre-wrap;background:#f3f6f8;padding:10px;font-size:12px}td i{display:block;height:6px;background:#2f7f8d;width:var(--rate)}
     .wf-explainer{color:#5b6b76}</style><h1>Watchfloor · Operation CORAL SENTRY · outbrief</h1>
-    <p>${esc(world.meta.classification)} · seed ${esc(world.seed)} · ${esc(world.meta.load)} load · weather: ${esc(world.meta.weather_pattern)} · through ${dtg(t)} · all imagery computer-generated</p>
+    <p>${esc(world.meta.classification)} · seed ${esc(world.seed)} · ${esc(world.meta.load)} load · weather: ${esc(world.meta.weather_pattern)} · through ${dtg(t)} <span class="ob-close">${new Date(Date.parse(world.epoch)+1000*t).toISOString().slice(0,10)}</span> · all imagery computer-generated</p>
     ${outbriefHtml(world, game, t)}<h3>Reports as filed</h3>${reports || '<p>None.</p>'}</html>`;
 }

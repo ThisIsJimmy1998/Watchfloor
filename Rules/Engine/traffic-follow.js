@@ -9,13 +9,19 @@ import {visitors} from './visitors.js';
 const ease=x=>{const k=Math.max(0,Math.min(1,x));return k*k*(3-2*k);};
 const signed=x=>(x%360+540)%360-180;
 const degrees=180/Math.PI;
-// Match the fixed native waiting pad in Sim::camera (+X along, +Y right).
-const bearing=p=>Math.atan2(p.y+68,p.x-35)*degrees-90;
+// Threshold link origins in LaunchLine.h. Measure from the same
+// eye and heading as the native hold, including the oblique 06R link.
+const pad={
+  BASA:[36.42,-100,1.28,81], BAUTISTA:[-17.81,-109,.81,83],
+  ANDERSEN:[112,130.31,54,-59.24]
+};
 const start=a=>a.movement.approach??a.movement.taxi;
 
 export function followTraffic(world,sim,t,source,point,poses) {
   if(!['hold','parked'].includes(point.phase) || !poses.length)return;
   const base=source.home.id,move=flightAt(world,sim,source,t)?.movement;
+  const [x,y,dx,dy]=pad[base];
+  const bearing=p=>(Math.atan2(p.y-y,p.x-x)-Math.atan2(dy,dx))*degrees;
   const untilTaxi=(move?.release??move?.taxi??Infinity)-t;
   const turn=ease(untilTaxi/12),pullback=ease((untilTaxi-12)/6);
   const traffic=trafficAt(world,sim,t,base).sort((a,b)=>start(b)-start(a));
@@ -24,7 +30,7 @@ export function followTraffic(world,sim,t,source,point,poses) {
   for(const a of traffic) {
     const active=visitorActivity(a,t),p=poses.find(o=>o.id===a.id);
     if(!active || !p)continue;
-    const d=Math.hypot(p.x-35,p.y+68);
+    const d=Math.hypot(p.x-x,p.y-y);
     if(d>=3500)continue;
     const arrival=ease((t-(a.movement.down??Infinity)+20)/20);
     const weight=ease((3500-d)/(1300-950*arrival))*active;

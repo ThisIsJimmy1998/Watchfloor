@@ -48,10 +48,28 @@ private:
     void DrawWatchSummary();
     struct FRedOrders
     {
-        wf::J Data;
+        wf::J Data,Replay;
         int Stage=0, Move=0, First=0, Offset=0;
+        int Event=0, Lane=0, EventOffset=0;
+        float PlayStart=0;
+        bool Playing=false;
     } RedOrders;
     void DrawRedOrders(float X);
+    void DrawEndTimeline(float X);
+    void DrawReplayMap(float X,float Y,float Width,float Height,const wf::J& Selected,double At);
+    UPROPERTY() TObjectPtr<UTexture2D> ReplayMap;
+    UPROPERTY() TObjectPtr<UTexture2D> OutPhoto;
+    UPROPERTY() TObjectPtr<UTexture2D> OutEarth;
+    struct FOutbriefView {
+        float Start=-1;
+        int Criterion=-1, Frame=0, Loaded=INDEX_NONE, Report=0, Page=0;
+        bool Expanded=false, Dispatch=false;
+        void SelectPIR() { Frame=Page=Report=0; Expanded=Dispatch=false; }
+    } Out;
+    void DrawPerformance(float X);
+    void DrawEvidence(float X);
+    void DrawEndFrame(float X,float Y,float Width,float Height);
+    FString CloseStamp() const;
     int OutRow=0, OutTab=0, LogOffset=0;
     double SensorRange=0, FocusX=0, FocusZ=0, RasterFOV=60;
     void DrawLog();
@@ -199,17 +217,57 @@ private:
     void SaveGame();
     void Export();
     void TickInput(float Delta);
+    bool AwaitingIntercept() const;
     bool HandleNextEventKey();
     void DrawBrief();
+    // Provider sessions are process-local. Only the rules engine serializes decisions.
+    struct FCellLink {
+        bool Settings=false, Online=false, Testing=false, EditingKey=false, Closing=false;
+        int Provider=0, Cap=30, Red=0, White=0, Fallback=0;
+        FString Model, Key, Status;
+        TSharedPtr<class SWidget> Editor;
+        TSharedPtr<class SEditableTextBox> Input;
+        bool Pending=false, Manual=false, QA=false;
+        double Destination=-1, StartedAt=0;
+        uint64 Generation=0;
+        int Errors=0;
+        wf::J Ticket;
+        bool AtLimit() const {return Red+White+Fallback>=Cap;}
+    } Cells;
+    void OpenCells();
+    void DrawCellSettings();
+    void EditCellField(bool Secret);
+    void CloseCellField(bool Apply);
+    void TestCellLink();
+    void DisconnectCells();
+    void ResetCellWatch();
+    void CellCounts(const wf::J& Entry);
+    void NextWatchEvent();
+    double CellBoundary();
+    bool PumpCells();
+    void FinishCell(bool Success,const FString& Answer,const FString& Issue);
+    void RunCellsQA();
     struct FMissionPresentation {
         WatchMission::FSequence Sequence;
+        TSharedPtr<struct FWatchCallMedia> Media;
         wf::J Data;
         TArray<FString> Lines;
         int Wrapped=-1, Tab=0, Font=25;
         float Width=0, Scale=0;
         bool Active=false, Opening=false, Fresh=false, Keyboard=false;
     } Mission;
-    UPROPERTY() TObjectPtr<UTexture2D> MissionFace;
+    void PrepareCall();
+    void ApplyBriefTiming();
+    void BriefVoice(int Index,double AgeMs,bool Playing);
+    UTexture2D* BriefCamera(int Index,double AgeMs,bool Speaking);
+    void LoadBriefFrames();
+    UPROPERTY() TArray<TObjectPtr<UTexture2D>> CallFrames;
+    UPROPERTY() TObjectPtr<UAudioComponent> CallAudio;
+    int VoiceIndex=-1;
+    double VoiceStart=0;
+    wf::J CallData;
+    int LastExpression=-1;
+    void BriefTranscript(wf::J& Brief);
     void OpenMission(bool FirstWatch);
     void DrawMission(float Delta);
     // Review is available from the title screen, separate from a watch.
@@ -229,13 +287,15 @@ private:
     void Requirements(float X,float Y,float Width);
     void Tasking(float X,float Y,float Width);
     void DrawSensor();
+    void FeedShade();
     struct FFeedMenu
     {
         enum class EPanel { Closed, Speed, Orders };
         EPanel Panel=EPanel::Closed;
         int Aircraft=INDEX_NONE, Speed=1;
         std::string Target, Recall;
-        wf::J Options;
+        wf::J Options, Passes;
+        TMap<FString,FVector4f> OrderButtons;
         double At=-1;
         bool Withdrawing=false;
         bool Open() const { return Panel!=EPanel::Closed; }
@@ -247,6 +307,17 @@ private:
     void TickWatchClock(float Delta);
     int CollectorCursor=INDEX_NONE;
     bool FeedGrid=false;
+    struct FFeedDrag
+    {
+        FKey Button;
+        FVector2D Last=FVector2D::ZeroVector;
+        float Width=0, Height=0;
+        wf::Mode Mode=wf::Mode::EO;
+        bool Moving=false, Free=false;
+    } FeedDrag;
+    int32 GimbalHeld=0, LensCue=INDEX_NONE;
+    float GimbalRepeatAt=0.f;
+    FString LensSubject;
     bool SensorInfo=false, SiteGuide=false, MovingCue=false;
     bool HasMovingCue(const wf::Camera& C) const;
     void DrawMovingCue(const wf::Camera& C);
@@ -286,6 +357,7 @@ private:
     bool RadioCaptions=true, RadioFault=false, RadioEnabled=false;
     void OpenSensor(int Index);
     void ResetLens();
+    void SelectFeedMode(int ModeIndex=INDEX_NONE);
     void ChangeSight(bool Return);
     void ToggleTracking();
     void ToggleTraffic();

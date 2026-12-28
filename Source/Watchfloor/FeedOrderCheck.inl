@@ -1,3 +1,5 @@
+#include "FeedAssignments.h"
+
 // Private paused watch, ordinary controller inputs, no player files.
 void ACoralHUD::RunFeedOrderCheck()
 {
@@ -18,16 +20,18 @@ void ACoralHUD::RunFeedOrderCheck()
     using K=EKeys;
     const FKey Mouse=K::LeftMouseButton;
     struct FPress { FKey Key; float X=-1,Y=-1; };
-    const float PanelX=W-474;
-    const FPress TaskButton{Mouse,W*.45f-54,35}, RecallButton{Mouse,PanelX+350,160};
+    const WatchAssignments::FBoard List(Game);
+    const WatchAssignments::FLayout Layout(W,H,int(List.Rows.size()));
+    const FPress TaskButton{Mouse,360,60}, RecallButton{Mouse,W-100,Layout.Y+77};
+    const FPress Launch{Mouse,Layout.X+76,Layout.Routes+160};
     const FPress Steps[]={
         {K::Two},{Mouse,1395,332},{Mouse,1165,490}, // 1–3 hold, planner only
-        {Mouse,1195,407},{Mouse,158,H-43},{K::Up},{K::Enter}, // 4–7 change paused speed
+        {Mouse,1195,407},{Mouse,W-83,60},{K::Up},{K::Enter}, // 4–7 change paused speed
         TaskButton,{K::C},{K::Tab},{K::Escape},                      // 8–11 panel consumes shortcuts
         {K::Tab},{K::Down},{K::Enter},                               // 12–14 switch collector
-        TaskButton,{Mouse,PanelX+20,223},{Mouse,PanelX+100,517},      // 15–17 previous PIR, task
+        TaskButton,{Mouse,Layout.X+140,Layout.Center(1)},Launch,     // 15–17 select PIR-2b and task
         TaskButton,RecallButton,{K::Escape},                          // 18–20 stale cancellation
-        TaskButton,{Mouse,PanelX+100,517},TaskButton,RecallButton     // 21–24 retask then recall
+        TaskButton,Launch,TaskButton,RecallButton                     // 21–24 retask then recall
     };
     if(N>int(UE_ARRAY_COUNT(Steps))) {
         SaveGame();
@@ -65,7 +69,7 @@ void ACoralHUD::RunFeedOrderCheck()
     }
     if(N==21 && PreviewFrame==6) {
         if(!Require(PlayerOwner->WasInputKeyJustPressed(Mouse),TEXT("next assignment press"))) return;
-        MX=PanelX+420; MY=223;
+        MX=Layout.X+140; MY=Layout.Center(List.Find(Game.target("PIR-1")));
         PlayerOwner->InputKey(FInputKeyEventArgs::CreateSimulated(Mouse,IE_Released,0.f));
     }
     if(PreviewFrame<10) return;
@@ -85,10 +89,22 @@ void ACoralHUD::RunFeedOrderCheck()
     if(OrdersOpen && !Require(FeedMenu.Target==(N==16 || N==23?"PIR-2b":"PIR-1") &&
         FeedMenu.Options.count()>0,TEXT("selected forecast"))) return;
     if(N==21 && !Require(Game.assets[1].data["crew"]["state"].s()=="holding",TEXT("search contact"))) return;
+    if(OrdersOpen) {
+        if(!Require(List.OpenRequirements>=3 && Layout.X>W*.5f && Layout.Y>=20 &&
+            Layout.Routes+192<=H-20 && Layout.Stride>=42,TEXT("board fits viewport"))) return;
+        if(N<21 && !Require(List.Rows.size()==4 && List.Find(Game.target("PIR-2"))==0 &&
+            List.Find(Game.target("PIR-2b"))==1 && List.Find(Game.target("PIR-1"))==2 &&
+            List.Find(Game.target("PIR-3"))==3 && List.Rows[2].Aircraft.size()==1 &&
+            List.Rows[2].Aircraft.front()==0,TEXT("priority order, split target and aircraft"))) return;
+        if((N==18 || N==19) && !Require(List.Rows[1].Aircraft.size()==1 &&
+            List.Rows[1].Aircraft.front()==1 && List.Rows[0].Aircraft.empty(),TEXT("part-specific task"))) return;
+    }
     NotifyUntil=0;
     const auto Data=wf::obj({{"step",N},{"slot",FPaths::GetCleanFilename(Slot)},{"t",Time},
         {"cue",Game.pirs[Pir].id},{"speed",Rates[ResumeRate]},{"asset",Game.assets[Asset].uid},{"orders",Decisions},
-        {"panel",OrdersOpen},{"offer",FeedMenu.Target},{"recall",FeedMenu.Recall}}).dump();
+        {"panel",OrdersOpen},{"offer",FeedMenu.Target},{"recall",FeedMenu.Recall},
+        {"rows",int(List.Rows.size())},{"issued",List.Requirements},{"x",double(Layout.X)},{"y",double(Layout.Y)},
+        {"stride",double(Layout.Stride)},{"route",double(Layout.Routes)}}).dump();
     if(!Require(FFileHelper::SaveStringToFile(Data,*(Store/FString::Printf(TEXT("QA-%02d.json"),N)),
         FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM),TEXT("metadata"))) return;
     FScreenshotRequest::RequestScreenshot(false);

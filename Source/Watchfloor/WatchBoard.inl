@@ -155,7 +155,7 @@ void ACoralHUD::GlobalTimeline()
     MapText(TEXT("NEXT EVENT"),X+14,Y+24,10,.88f,BoardInk::Aqua,1);
     Stroke(X+94,Y+30,X+104,Y+30,BoardInk::Aqua); Chevron(X+102,1,BoardInk::Aqua);
     if(Enabled && Tap(X,Y+13,121,34)) {
-        Rewinding=false; Advance(Game.nextEvent());
+        Rewinding=false; NextWatchEvent();
         if(!Rate && Page!=Screen::End) Rate=ResumeRate;
     }
     Fill(X+146,Y+15,1,29,BoardInk::Edge);

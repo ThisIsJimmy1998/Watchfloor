@@ -16,7 +16,7 @@ mode.add_argument('--uhd',action='store_true')
 args=parser.parse_args()
 size=(1280,800) if args.handheld else (1440,900) if args.narrow else (3840,2160) if args.uhd else (1600,900)
 scale=min(size[0]/1440,size[1]/900)
-origin=size[0]/scale/2-597
+origin=size[0]/scale/2-670
 def rect(image,x,y,w,h):
     return np.asarray(image.crop(tuple(round(v*scale) for v in
         (origin+x,y,origin+x+w,y+h))),dtype=np.int16)
@@ -34,7 +34,7 @@ for n in range(1,9):
     if n==1:score=d['score']
     assert d['step']==n and d['high']==86400 and d['t']==(86399 if n==8 else 86400),d
     if n<8:assert d['score']==score,d
-    assert d['tab']==(2 if n in expected else 1 if n==7 else 0),d
+    assert d['tab']==(2 if n in expected else 3 if n==7 else 0),d
     with Image.open(args.run/(name+'.png')) as file:
         assert file.size==size,(name,file.size,size)
         frame=file.convert('RGB')
@@ -43,25 +43,31 @@ for n in range(1,9):
         # No JSON-only success. Stage underline, selected row, order title,
         # rationale/effect and scrollable estimate must actually be painted.
         for i in range(3):
-            assert bright(rect(frame,401*i+13,262,240,43))>165,(n,i,'stage title')
-            accent=mint(rect(frame,401*i+8,311,376,5))
+            assert bright(rect(frame,452*i+74,187,253,48))>165,(n,i,'stage title')
+            accent=mint(rect(frame,452*i+8,248,418,5))
             assert (accent>380)==(i==d['stage']),(n,i,'active stage',accent)
         for i in range(d['count']):
-            y=382+i*47
-            assert bright(rect(frame,12,y+7,404,29))>100,(n,i,'order label')
-            selected=mint(rect(frame,0,y+3,5,37))
+            y=334+i*58
+            assert bright(rect(frame,14,y+10,330,35))>100,(n,i,'order label')
+            selected=mint(rect(frame,0,y+4,5,50))
             assert (selected>30)==(i==d['move']),(n,i,'order selection',selected)
-        assert bright(rect(frame,472,343,698,41))>180,(n,'decision heading')
+        assert bright(rect(frame,828,316,490,38))>180,(n,'decision heading')
         if n==3:
-            assert bright(rect(frame,471,394,675,296))>2600,(n,'estimate')
+            assert bright(rect(frame,828,389,444,380))>2600,(n,'estimate')
         else:
-            assert bright(rect(frame,472,422,700,270))>1300,(n,'rationale')
-            r,g,b=np.moveaxis(rect(frame,470,515,180,180),-1,0)
+            assert bright(rect(frame,828,414,487,358))>1300,(n,'rationale')
+            r,g,b=np.moveaxis(rect(frame,828,495,160,269),-1,0)
             assert ((r>162)&(r>b+35)&(r>g+12)).sum()/scale**2>10,(n,'effect')
+        assert bright(rect(frame,376,320,414,410))>160,(n,'theatre labels')
+    if n==7:
+        for i in range(5):
+            assert bright(rect(frame,21,266+i*37,139,27))>55,(n,i,'timeline label')
+        assert bright(rect(frame,180,262,1137,180))>200,(n,'timeline events')
+        assert bright(rect(frame,827,545,493,228))>300,(n,'selected event')
     if n<8:
-        assert bright(rect(frame,6,766,208,44))>80,(n,'export action')
-        assert bright(rect(frame,250,766,205,44))>80,(n,'history action')
-    detail=rect(frame,469,340,704,365)
+        assert bright(rect(frame,3,827,205,50))>80,(n,'export action')
+        assert bright(rect(frame,226,827,206,50))>80,(n,'history action')
+    detail=rect(frame,826,318,492,460)
     if prior is not None:
         assert np.mean(abs(detail-prior))>2.0,(n,'stale detail panel')
     prior=detail

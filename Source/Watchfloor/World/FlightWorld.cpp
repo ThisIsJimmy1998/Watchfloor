@@ -3,6 +3,8 @@
 #include "FieldAtlas.h"
 #include "SurveyMaps.h"
 #include "FieldGrove.h"
+#include "../Simulation/LaunchLine.h"
+#include "FieldTracks.h"
 #include "Canopy.h"
 #include "../Art/WatchArt.h"
 #include "Components/ActorComponent.h"
@@ -187,6 +189,10 @@ namespace WatchLandscape
             Colors.Add(Tint.ToFColor(false));
             N.Add(Normal);
             UV.Emplace(double(Substrate), 0.);
+            // For profiled sheet metal the second channel stores a negative
+            // bearing of the ridge. This stays constant across a roof face,
+            // including the separate triangles on hipped roofs.
+            if(Substrate==8) UV.Last().Y=FMath::Atan2(Normal.X,-Normal.Y)-2.*UE_DOUBLE_PI;
             FVector Guide = FMath::Abs(Normal.X) < .9 ? FVector::ForwardVector : FVector::RightVector;
             Tangents.Emplace((Guide - Normal * FVector::DotProduct(Guide, Normal)).GetSafeNormal(), false);
             return P.Add(Point * 100.);
@@ -507,6 +513,7 @@ void FFlightWorld::Update(float TimeOfDaySeconds, float Weather01,double Elevati
     if(Data->LastOpticalPaint!=OpticalPaint && Data->Solid.Material.IsValid())
     {
         Data->Solid.Material->SetScalarParameterValue(TEXT("OpticalPaint"),OpticalPaint?1.f:0.f);
+        if(Data->GroundMaterial.IsValid()) Data->GroundMaterial->SetScalarParameterValue(TEXT("OpticalPaint"),OpticalPaint?1.f:0.f);
         Data->LastOpticalPaint=OpticalPaint;
     }
     if (!Data->Hills.IsEmpty()) Data->Islands();
@@ -1293,7 +1300,7 @@ void FFlightWorldData::Runway(double Start, double Center, double Span, double W
         constexpr double Unit=304.8;
         const int32 Units=FMath::FloorToInt(Span/Unit);
         const double Extra=.5*(Span-Units*Unit);
-        FRunwaySigns Boards{Solid};
+        FRunwaySigns Boards{Solid,&LightHalos,Emitter};
         for(int32 Index=1;Index<Units;++Index)
         {
             const double Station=Extra+Index*Unit;
@@ -1541,26 +1548,65 @@ void FFlightWorldData::Facilities()
             }
         }
     };
-    auto Hold = [&](double X,double Y,double Width,double Sign)
+    // Paint the lead-on turn using the same local points that drive
+    // the selected aircraft. The stripe ends tangent to the runway axis.
     {
-        for(double D : {0.,.46})
-        {
-            Mark(X,Y+Sign*D,Width,.19,Yellow);
-            for(double U=1.;U<Width;U+=2.) Mark(X+U-Width*.5,Y+Sign*(1.4+D),1.,.2,Yellow);
+        const auto& Link=WatchLaunch::Paths[Scene];
+        auto From=WatchLaunch::At(Link,0.);
+        for(int Step=1;Step<=40;++Step) {
+            const auto To=WatchLaunch::At(Link,Step/40.);
+            const double DX=To.x-From.x,DY=To.y-From.y;
+            const double Width=.135;
+            const double Angle=FMath::Atan2(DY,DX);
+            const FVector Across(-Width*FMath::Sin(Angle),Width*FMath::Cos(Angle),0.);
+            const FVector A(From.x,From.y,.018), B(To.x,To.y,.018);
+            Land.Quad(A-Across,B-Across,B+Across,A+Across,Yellow*.93f,Paint);
+            From=To;
         }
+    }
+    auto Hold = [&](double X,double Y,double Width,double Sign,bool Departure=false)
+    {
+        // The two Philippine links have a slight skew. The 06R entry at
+        // Andersen is diagonal. Paint perpendicular to the incoming taxi.
+        FVector2D Across(1.,0.);
+        if(Departure)
+        {
+            const auto& Link=WatchLaunch::Paths[Scene];
+            const double DX=Link.bend.x-Link.start.x,DY=Link.bend.y-Link.start.y;
+            X=Link.start.x+(Y-Link.start.y)*DX/DY;
+            Across=FVector2D(-DY,DX).GetSafeNormal()*Sign;
+        }
+        const FVector2D Center(X,Y),Out(-Across.Y*Sign,Across.X*Sign);
+        const double Yaw=FMath::RadiansToDegrees(FMath::Atan2(Across.Y,Across.X));
+        // Solid pair toward the apron, broken pair toward the runway.
+        const int32 Dashes=FMath::RoundToInt(Width*.5);
+        const double Pitch=Width/Dashes;
+        for(double D : {.30,.90})
+        {
+            const auto Line=Center+Out*D;
+            Mark(Line.X,Line.Y,Width,.28,Yellow,Yaw);
+            for(int32 I=0;I<Dashes;++I)
+            {
+                const auto Dash=Center-Out*D+Across*((I+.5)*Pitch-Width*.5);
+                Mark(Dash.X,Dash.Y,Pitch*.5,.28,Yellow,Yaw);
+            }
+        }
+        const bool Parallel=Scene==2 && Y< -550.;
+        const FString First=Scene==0 ? TEXT("21") : Scene==1 ? TEXT("09") :
+            Parallel ? TEXT("06L") : TEXT("06R");
+        const FString Other=Scene==0 ? TEXT("03") : Scene==1 ? TEXT("27") :
+            Parallel ? TEXT("24R") : TEXT("24L");
+        const double Begin=Parallel ? 230. : 0.;
+        const double End=Parallel ? 3448. : Length;
+        const FString Marking=X<Begin+100. ? First : X>End-100. ? Other :
+            Sign>0. ? First+TEXT("-")+Other : Other+TEXT("-")+First;
+        // Include the paved 2 m shoulder and half the case, even on a
+        // seven-character parallel runway sign. Keep the legs off the lane.
+        const double Offset=Width*.5+2.9+.5*FRunwaySigns::HoldWidth(Marking);
         for(double S : {-1.,1.})
         {
-            const double SX=X+S*(Width*.5+3.);
-            const bool Parallel=Scene==2 && Y< -550.;
-            const FString First=Scene==0 ? TEXT("21") : Scene==1 ? TEXT("09") :
-                Parallel ? TEXT("06L") : TEXT("06R");
-            const FString Other=Scene==0 ? TEXT("03") : Scene==1 ? TEXT("27") :
-                Parallel ? TEXT("24R") : TEXT("24L");
-            const double Begin=Parallel ? 230. : 0.;
-            const double End=Parallel ? 3448. : Length;
-            const FString Marking=X<Begin+100. ? First : X>End-100. ? Other :
-                Sign>0. ? First+TEXT("-")+Other : Other+TEXT("-")+First;
-            FRunwaySigns{Solid}.Hold(SX,Y,Sign,Marking);
+            const auto Site=Center+Across*(Offset*S);
+            FRunwaySigns{Solid,&LightHalos,Emitter}.Hold(Site.X,Site.Y,Sign,Marking,Yaw);
         }
     };
     auto Stand = [&](double X,double Y,double Direction,const TCHAR* Aircraft)
@@ -1575,9 +1621,10 @@ void FFlightWorldData::Facilities()
         Mark(X,Y-Direction*21.5,46.,.17,Bone);
         if(Aircraft) Model(Aircraft,{X,Y,0.},Direction*90.);
     };
-    auto Shed = [&](double X,double Y,double W,double D,double H)
+    auto Shed = [&](double X,double Y,double W,double D,double H,double Forecourt=-.086)
     {
-        Detail.Workshop(X,Y,W,D,H,Scene,Range(.76f,1.08f));
+        // The four Bautista sheds sit on top of the larger concrete apron.
+        Detail.Workshop(X,Y,W,D,H,Scene,Range(.76f,1.08f),Scene==1?-.064:Forecourt);
     };
 #include "ThresholdPaving.inl"
     for(double X : {382.,Length-364.})
@@ -1598,7 +1645,7 @@ void FFlightWorldData::Facilities()
         Lane({{2513,-311},{2584,-306},{2609,-303},{2635,-291},{2647,-279},{2717,-201}},16.);
         Lane({{2062,-420},{2064,-591}},12.);
         Lane({{2063,-501},{2090,-501},{2101,-493},{2106,-482},{2109,-417}},9.);
-        for(double X : {36.,950.,1654.,2563.}) Hold(X,-78.,18.,-1.);
+        for(double X : {36.,950.,1654.,2563.}) Hold(X,-78.,18.,-1.,X==36.);
         Apron(1675.,1786.,-390.,-322.,Tar*1.16f);
         Apron(1786.,2417.,-427.,-322.,Tar*1.22f);
         Apron(194.,499.,-468.,-322.,Cement*.8f);
@@ -1671,7 +1718,7 @@ void FFlightWorldData::Facilities()
               {2560,-18},{2554,0},{2542,15},{2527,19},{2506,14},{2492,0}},17.);
         Lane({{2410,0},{2428,26},{2436,46},{2437,132},{2454,140},{2468,139},
               {2480,132},{2490,117},{2491,98},{2483,83},{2469,74},{2447,66},{2436,46}},14.);
-        for(double X : {-18.,586.,681.}) Hold(X,-81.,X==681. ? 15. : 24.,-1.);
+        for(double X : {-18.,586.,681.}) Hold(X,-81.,X==681. ? 15. : 24.,-1.,X==-18.);
         Apron(-26.,42.,81.,179.,Cement*.73f);
         Apron(-96.,-28.,-151.,-88.,Cement*.82f);
         Apron(179.,493.,-318.,-173.,Cement*1.12f);
@@ -1747,8 +1794,8 @@ void FFlightWorldData::Facilities()
         Shed(2496.,-220.,31.,19.,7.);
         Model(TEXT("freight_20"),{1725.,-249.,-.066});
         Model(TEXT("delivery_box"),{2460.,-236.,-.064},180.);
-        Detail.Van(1925.,-117.,0);
-        Detail.Van(2374.,-137.,2);
+        Detail.Van(1925.,-117.,0,-.047);
+        Detail.Van(2374.,-137.,2,-.078);
         return;
     }
 
@@ -1774,8 +1821,12 @@ void FFlightWorldData::Facilities()
           {108,556},{84,547},{11,474},{4,459},{4,276}},27.);
     Lane({{300,-828},{291,-860},{292,-1055},{301,-1074},{325,-1085},{1205,-1085},
           {1226,-1073},{1235,-1050},{1234,-827}},32.);
-    for(double X : {1532.,2143.,3532.}) Hold(X,94.,34.,1.);
-    for(double X : {310.,2147.}) Hold(X,-650.,36.,-1.);
+    Hold(195.,94.,44.,1.,true);
+    Hold(1532.,94.,34.,1.);
+    Hold(2143.-4.*94./274.,94.,43.,1.);
+    Hold(3532.-94./200.,94.,41.,1.);
+    Hold(310.-2.*155./255.,-650.,44.,-1.);
+    Hold(2147.+100./242.,-650.,39.,-1.);
 
     Apron(70.,964.,285.,398.,Cement*.74f);
     for(double X : {163.,466.,765.})
@@ -1902,6 +1953,7 @@ void FFlightWorldData::Surroundings()
             ((X>-1220. && X<Length+740.) &&
              (FMath::Abs(Y)<95. || (Scene==2 && FMath::Abs(Y+550.)<95.)));
     };
+#include "FieldMargins.inl"
     FFieldGrove Plants;
     FRandomStream Wood(7183+Scene);
     TArray<FFieldAtlas::FBuilding> Infill;
@@ -2080,6 +2132,8 @@ void FFlightWorldData::Surroundings()
             const float Spread=Wood.FRandRange(.86f,1.16f);
             const float Lean=Wood.FRandRange(-1.f,1.f)*(Species==FFieldGrove::Coconut?9.f:4.5f);
             Plants.Plant(Species,{X,Y,Z-Root},Heading,Scale,Vertical,Spread,Lean);
+            if(Scene==0 && H>=3.5f)
+                FarmMargin(X,Y,FMath::DegreesToRadians(Heading),.33*Scale+.28,.29*Scale+.28,true);
             if(Index!=INDEX_NONE) Paved[Index]=true;
         });
 #include "BasaHorizon.inl"
@@ -2200,7 +2254,7 @@ void FFlightWorldData::Surroundings()
         {
             const double X=Border.FRandRange(10.f,62.f);
             const double Y=Border.FRandRange(-64.f,-33.f);
-            const double Track=35.-28.*FMath::Sin(UE_PI*(1.+Y/68.));
+            const double Track=-17.+(Y+26.)*.01;
             const float Clear=Ramp(7.,12.,FMath::Abs(X-Track));
             const float Growth=Ramp(-.44,.48,Noise(X,Y,3.8)+.38*Noise(X,Y,1.1));
             if(Border.FRand()>=Clear*(.22f+.72f*Growth)) continue;

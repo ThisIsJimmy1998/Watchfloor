@@ -1,13 +1,13 @@
 """Run the actual mineral classifier and compiled pigment expressions on the local airfield survey."""
 from pathlib import Path
 import argparse,os,struct,zlib,tempfile,subprocess
-from PIL import Image
 import numpy as np
-from scipy import ndimage as nd
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--project',type=Path,default=Path.cwd())
 p.add_argument('--draft',type=Path,help='optional two modified files before integration')
-p.add_argument('--survey',type=Path,help='T_Basa.jpg from the normal survey preparation')
+texture=p.add_mutually_exclusive_group()
+texture.add_argument('--survey',type=Path,help='T_Basa.jpg from the normal survey preparation')
+texture.add_argument('--source-colour',action='store_true',help='use the checked-in WFT colour grid, without Pillow')
 a=p.parse_args()
 base=a.project.resolve()
 draft=(a.draft or base).resolve()
@@ -18,10 +18,18 @@ materials=(art/'materials.py').read_text()
 land=materials[materials.index('def land():'):materials.index("prop.MP_NORMAL)",materials.index('def land():'))]
 # Fail if another material use of this coordinate is introduced without review.
 uses=[s.strip() for s in land.splitlines() if 'Kind.y' in s]
-assert len(uses)==13,uses
-assert all(any(s in row for s in ['Kind.y>1.5','Kind.y-2.','saturate(Kind.y)','Kind.y>0.','smoothstep(.08,.86,-Kind.y)','smoothstep(0.,.024,Kind.y)']) for row in uses),uses
+assert len(uses)==20,uses
+uses_checked=['Kind.y>1.5','Kind.y-2.','saturate(Kind.y)','Kind.y>0.','smoothstep(.08,.86,-Kind.y)',
+              'smoothstep(0.,.024,Kind.y)','abs(Kind.y)>1.01','float lane = Kind.y+3.',
+              'Kind.y < -1.5','smoothstep(0.,.06,Kind.y)','smoothstep(.04,.12,-Kind.y)*Soil.y*pale',
+              'Kind.y>11.5 && Kind.y<12.5']
+assert all(any(s in row for s in uses_checked) for row in uses),uses
 assert 'abs(GridWS.x+1536.)<.5 && abs(GridWS.y+3072.)<.5) agriculture=0.' in land
-assert 'Farm.z' not in land and 'Farm.y' in land and 'harvest + rock' in land
+assert 'Farm.z' not in land and 'Farm.y' in land
+assert 'float3 soilBase = dry;\n""" + harvest + """\nif (Soil.x>.5)' in land
+assert 'Data->GroundMaterial->SetScalarParameterValue(TEXT("OpticalPaint"),OpticalPaint?1.f:0.f)' in source
+soil=land.split('soil = custom("""',1)[1].split('"""',1)[0]
+optical=land.split('""" + harvest + """',1)[1].split('""" + rock + """',1)[0]
 assert 'UV.Emplace(double(Substrate), 0.);' in source
 assert 'Kind.y' not in (art/'cliff.py').read_text()
 assert 'Kind.y' not in (art/'surfaces.py').read_text()
@@ -46,7 +54,8 @@ j,i=np.indices((ny,nx));x=(i-nx//2)*14+1600;y=(j-ny//2)*14
 height=cells['height'].astype(int)
 cover=cells['cover'];inland=cells['shore'].astype(int)*8
 candidates=(cover==60)&(abs(i-nx//2)<=468-7)&(abs(j-ny//2)<=170-7)&(inland>86)&((x< -400)|(x>3010)|(abs(y)>680))
-protect=nd.maximum_filter(np.isin(cover,[40,50]),3)
+protected=np.pad(np.isin(cover,[40,50]),1,mode='edge')
+protect=np.lib.stride_tricks.sliding_window_view(protected,(3,3)).any(axis=(-2,-1))
 expected=np.zeros_like(cover,dtype=bool)
 slots=np.arange(-7,8)
 disc=slots[:,None]**2+slots[None,:]**2<=49
@@ -82,11 +91,49 @@ struct float3{float r,g,b;
 };
 struct float2 {float x,y;};
 struct coord{float z;};
+float3 operator*(float n,float3 v){return v*n;}
+float2 operator*(float n,float2 v){return {n*v.x,n*v.y};}
 float dot(float3 a,float3 b){return a.r*b.r+a.g*b.g+a.b*b.b;}
 float max(float a,float b){return std::max(a,b);}
 float min(float a,float b){return std::min(a,b);}
+float clamp(float x,float a,float b){return std::clamp(x,a,b);}
 float smoothstep(float a,float b,float x){float t=std::clamp((x-a)/(b-a),0.f,1.f);return t*t*(3-2*t);}
+float lerp(float a,float b,float t){return a*(1-t)+b*t;}
 float3 lerp(float3 a,float3 b,float t){return {a.r*(1-t)+b.r*t,a.g*(1-t)+b.g*t,a.b*(1-t)+b.b*t};}
+float3 gate(float2 GridWS,float2 Kind,float Optical,float Amount,float2 PointWS) {
+"""+soil.replace('PointWS.xy','PointWS')+r"""
+}
+float3 finish(float3 mask,float2 Kind,float3 dry,float3 soilBase,float3 Survey,float rim=1.f) {
+    struct {float x,y,z;} Soil{mask.r,mask.g,mask.b};
+    const coord MapCoord{rim}; const float2 Finish{1,1};
+    const float scanned=1,detail=1;
+"""+optical.replace('Survey.rgb','Survey')+r"""
+    return dry;
+}
+void optics() {
+    const float2 field{-1536,-3072},bar{2,-.125f},end{300000,0}; // PointWS in cm
+    const float3 raw(.42f,.39f,.16f),crop(.19f,.20f,.12f),bright(.6f,.6f,.6f);
+    const auto off=gate(field,bar,0,1,end);
+    assert(off.r==0 && gate(field,bar,1,0,end).r==0);
+    assert(gate({-1536,-7168},bar,1,1,end).r==0);
+    for(float y:{-2.f,1.7f,12.f}) assert(gate(field,{2,y},1,1,end).r==0);
+    const auto original=finish(off,bar,crop,raw,bright);
+    assert(original.r==crop.r && original.g==crop.g && original.b==crop.b);
+    for(const auto site:{field,float2{-2048,-2048},float2{-752,-1512}}) {
+        const auto rock=gate(site,bar,1,1,{0,0});
+        assert(rock.r==1 && rock.g==1 && rock.b==0);
+        assert(gate(site,bar,1,1,end).b==(site.x==field.x?1:0));
+        const auto mixed=gate(site,{1.5f,-.125f},1,1,end);
+        assert(mixed.g==.5f);
+        const auto shaded=finish(rock,bar,crop,raw,bright);
+        const float light=dot(raw,{.2126f,.7152f,.0722f});
+        const float knee=.18f+(light-.18f)/(1+2.35f*(light-.18f));
+        const auto expected=lerp(raw,light*float3(1.055f,1.005f,.804f),.56f)*(knee/light);
+        assert(abs(shaded.r-expected.r)<1e-6 && abs(shaded.g-expected.g)<1e-6 && abs(shaded.b-expected.b)<1e-6);
+        const auto edge=finish(rock,bar,crop,raw,bright,0);
+        assert(edge.r==raw.r && edge.g==raw.g && edge.b==raw.b);
+    }
+}
 """+flag+r"""
 bool Selected(const FFieldAtlas& Survey,int Scene,int I,int J,float Apron) {
     const auto& Cell=Survey.Grid[J*Survey.Width+I];
@@ -95,6 +142,7 @@ bool Selected(const FFieldAtlas& Survey,int Scene,int I,int J,float Apron) {
     return false;
 }
 int main(){
+    optics();
     FFieldAtlas Grid;
     static_assert(sizeof(FFieldAtlas::FCell)==7);
     Grid.Grid.resize(Grid.Width*Grid.Rows);
@@ -121,7 +169,8 @@ def display(rgb):
     v=np.maximum(rgb,0.)
     return 255*np.where(v<=.0031308,v*12.92,1.055*v**(1./2.4)-.055)
 path=a.survey or base/'Saved/Survey/T_Basa.jpg'
-if path.exists() or a.survey:
+if not a.source_colour and (path.exists() or a.survey):
+    from PIL import Image
     texture=np.asarray(Image.open(path))
     assert texture.shape==(4096,8192,3)
     survey=linear(texture[((y+3072)/1.5).astype(int).clip(0,4095),((x+1536)/1.5).astype(int).clip(0,8191)])
@@ -165,6 +214,7 @@ assert np.array_equal(result,expected)
 print('Verified',nx*ny,'source vertices,',result.sum(),'eligible gravel, zero flagged crop/building/water vertices.')
 print('No gravel vertex touches a cropped or built triangle. Other fields and apron controls unchanged.')
 print('Reviewed',len(uses),'Kind.y consumers. Negative rock flags bypass drying, coral, and mowing.')
+print('Compiled optical soil gates, survey blend, sediment and highlight rolloff passed on all three fields.')
 print('On adjacent turf interpolation, max crop input below Kind.x transition is .125*.014=.00175, below .021 onset.')
 out=np.frombuffer(output,'<f4',offset=nx*ny).reshape(-1,3)
 k=0;untouched=0;effects={}

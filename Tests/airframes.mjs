@@ -20,6 +20,8 @@ const asNumbers=t=>t.split(',').map(Number);
 try {
     const rig=cpp+'World/VisitorRig.inl';
     for (const dir of [out,'Tools/Art',cpp+'World']) mkdirSync(join(stage,dir),{recursive:true});
+    const finish='Tools/Art/patrol-finish.mjs';
+    copyFileSync(finish,join(stage,finish));
     for (const file of ['blue','visitors','flyby','reef_aircraft','sweeps']) {
         const src='Tools/Art/'+file+'.mjs';
         copyFileSync(src,join(stage,src));

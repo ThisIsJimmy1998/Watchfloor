@@ -43,11 +43,10 @@ lines=['// Generated from Watchfloor 98f2c95 by Tools/Chart/pins.py.','// Units 
 for model,key in enumerate(('cloud','mist','dusk','graphite','pearl')):
     art=source.split('  '+key+': {',1)[1].split('\n  }',1)[0]
     lines+=['case '+str(model)+': // '+key]
-    for kind in ('outline','enamel','trim','prop')[:4 if not model else 3]:
-        d=art.split('path d="')[1].split('"')[0] if kind=='prop' else art.split(kind+": '")[1].split("'")[0]
+    # Keep the MQ-9's V-tail, omitting the separate propeller and hub on the chart.
+    for kind in ('outline','enamel','trim'):
+        d=art.split(kind+": '")[1].split("'")[0]
         lines+=['    '+s for s in path(d)]
         lines+=['    Paint('+kind.capitalize()+');']
-    if model==0:
-        lines+=['    CGPathAddEllipseInRect(P,nullptr,CGRectMake(-1.28,11.82,2.56,2.56));','    Paint(Hub);']
     lines+=['    break;']
 Path('Source/Watchfloor/AircraftPaths.inl').write_text('\n'.join(lines)+'\n')

@@ -42,16 +42,29 @@ for i in range(1,25):
         x,y,r,b=box
         assert (luma[y:b,x:r]>136).sum()>n,(i,box)
     if i in (5,6):
-        ink((33,684,205,718))
+        x0,y0=1600-509,98
+        ink((x0+13,y0+10,x0+185,y0+44))
         for k in range(5):
-            x=40+88*k
-            ink((x,729,x+73,765),10)
+            x=x0+20+88*k
+            ink((x,y0+55,x+73,y0+91),10)
     if i in (8,9,10,15,16,18,19,21,23):
         assert row['panel'] and row['offer']==('PIR-2b' if i in (16,23) else 'PIR-1')
-        ink((1127,98,1340,136))
-        ink((1175,208,1408,241))
-        ink((1129,253,1566,330),90)
-        ink((1139,354,1550,384))
+        x,y,step,route=(round(row[k]) for k in ('x','y','stride','route'))
+        n=row['rows']
+        assert row['issued']==(3 if i<21 else 4)
+        assert n==row['issued']+1 and x>800 and step>=42 and route+192<=880
+        ink((x+14,y+10,x+140,y+44))
+        ink((x+10,y+57,x+153,y+99))
+        ink((x+25,y+103,x+665,y+128))
+        for pos in range(n):
+            mid=y+130+round((pos+.5)*step)
+            ink((x+73,mid-18,x+320,mid+18),70)
+            ink((x+352,mid-18,x+428,mid+18))
+            ink((x+441,mid-18,x+580,mid+18),20)
+        ink((x+14,route-86,x+670,route-58),65)
+        ink((x+14,route,x+660,route+36),65)
+        if i in (15,16,21):
+            ink((x+35,route+146,x+110,route+177),300)
         if i in (18,19,21,23):
-            ink((1420,144,1564,176))
+            ink((1420,y+61,1563,y+95))
 print('Passed 24 frames with paused speed choice, collector switch, task-only hold, launch, stale cancel, retask and recall.')

@@ -1,6 +1,6 @@
 // Read-only dock and planning logic from 98f2c95 workflow.js and tasking-ui.js.
 // Keep these calculations shared with the browser. This module never draws UI.
-import {pirsAt,targetsAt,requirementState,aircraftAt,satelliteStatus,lookAt,delivered,holdAt,crewAt,pirAt,STEP,satelliteLatency,effectsAt,passEffects} from './src/game.js';
+import {pirsAt,targetsAt,requirementState,aircraftAt,satelliteStatus,lookAt,delivered,shotsAt,holdAt,crewAt,pirAt,STEP,satelliteLatency,effectsAt,passEffects} from './src/game.js';
 import {isAircraft,isSatellite,accessList,satelliteLook,TIER_TEXT,MODE_TEXT,isRadar} from './src/sensors.js';
 import {dtg} from './src/geo.js';
 import {passWindow,fit} from './pass-plan.js';
@@ -115,7 +115,7 @@ export function workflow(world, game, t, {read = null, feeds = null} = {}) {
       : {status: 'no access', detail: 'No collector has an open requirement in reach or is en route to one.'};
 
   // 3. exposures delivered and not yet exploited
-  const shots = game.log.shots.filter(s => s.t <= t && !s.bumped), fresh = shots.filter(s => delivered(s, t) && !s.finding), onOrder = shots.filter(s => !delivered(s, t)).length;
+  const shots = shotsAt(game,t).filter(s => !s.bumped), fresh = shots.filter(s => delivered(s, t) && !s.finding), onOrder = shots.filter(s => !delivered(s, t)).length;
   const freshLive = live.filter(s => fresh.some(x => s.shots.some(y => y.id === x.id)));
   const imagery = {status: fresh.length ? `${fresh.length} to exploit` : onOrder ? `${onOrder} on order` : 'none waiting', waiting: fresh.length,
     detail: `${fresh.length} ${fresh.length === 1 ? 'exposure is' : 'exposures are'} delivered and not yet exploited${onOrder ? `; ${onOrder} on order` : ''}.`};

@@ -11,10 +11,14 @@ const mod=key=>import(pathToFileURL(resolve('Rules/Engine/src/'+key+'.js')));
 const {sunLocal,sunElevation}=await mod('geo');
 const {density,cloudFraction,cflos,severe}=await mod('weather-field');
 const {flightAt}=await mod('blue-flight');
-const {openGame}=await mod('game');
 const {sensorLook,isRadar,modesOf,sensorFor,standardMode}=await mod('sensors');
 const git=p=>execFileSync('git',['show','98f2c95:frontend/'+p],{encoding:'utf8',maxBuffer:8e6});
-for(const key of ['weather-field','geo','game','sensors']) assert.equal(read('Rules/Engine/src/'+key+'.js'),git('src/'+key+'.js'),key);
+for(const key of ['weather-field','geo','sensors']) assert.equal(read('Rules/Engine/src/'+key+'.js'),git('src/'+key+'.js'),key);
+// Keep the original watch as the comparison for flight and weather. The
+// current game's worksheet history changes source bytes outside this path.
+const src=pathToFileURL(resolve('Rules/Engine/src')+'/').href;
+const reference=git('src/game.js').replaceAll("from './","from '"+src);
+const {openGame}=await import('data:text/javascript;base64,'+Buffer.from(reference).toString('base64'));
 const wide=git('src/wide-weather.js');
 const {worldDensity,WIDE}=runInNewContext(wide.slice(wide.indexOf('const INTERVAL'),wide.indexOf('// ---- the same field')).replaceAll('export ','')+'\n;({worldDensity,WIDE})',{density});
 const {COLS,ROWS,INTERVAL}=WIDE;

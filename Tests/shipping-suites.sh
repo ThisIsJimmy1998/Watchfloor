@@ -13,7 +13,8 @@ if (( $# == 0 )); then
 fi
 for suite in "$@"; do
     case "$suite" in
-        traffic|blue|mission|redorders|thermal|reviewkeys|steering|fastfollow|follow|operations|boundary|orderstatus|alert|dusk|contact|sensor|shutter|transition|map|gallery|library|planning|beam|clock|night|track|retask|footprint|feed-orders) ;;
+        intercept|wake|pairs|neighbors) ;;
+        drag|taxi|basa|traffic|blue|mission|redorders|thermal|reviewkeys|steering|fastfollow|follow|operations|boundary|orderstatus|alert|dusk|contact|sensor|shutter|transition|map|gallery|library|planning|beam|clock|night|track|retask|footprint|feed-orders) ;;
         radio|radio-hd|menu|track-narrow|track-handheld)
             if [[ -n "$suffix" ]]; then echo "$suite has a fixed resolution" >&2; exit 2; fi ;;
         *) echo "Unknown suite $suite" >&2; exit 2 ;;
@@ -32,9 +33,16 @@ echo "Packaged player test files in $root"
 run_suite() {
     local name="$1" type="$2" width="$3" height="$4" id run
     shift 4
-    local prior store="$type"
+    local prior store="$type" player="$root/Player"
     local flags=("-Watch${type}QA")
     case "$name" in
+        intercept) store=Sensor; flags=(-WatchSensorQA -WatchInterceptQA) ;;
+        wake|pairs|neighbors)
+            # Preview suites own a fixed QA/Run path, unique to this invocation.
+            player="$(mktemp -d "$root/$name.XXXXXXXX")"
+            store=Run
+            flags=(-WatchQA "-Watch${type}")
+            if [[ "$name" == wake ]]; then flags=(-WatchQA -WatchWakes); fi ;;
         night|night-base)
             store=Transition
             flags=(-WatchTransitionQA -WatchNightQA)
@@ -42,6 +50,9 @@ run_suite() {
         clock|retask) store=Transition; flags+=(-WatchTransitionQA) ;;
         feed-orders) store=Orders; flags=(-WatchFeedOrdersQA) ;;
         fastfollow) store=Follow; flags=(-WatchFollowQA -WatchFastFollowQA) ;;
+        drag) store=Sensor; flags=(-WatchSensorQA -WatchDragQA) ;;
+        taxi) store=Sensor; flags=(-WatchSensorQA -WatchTaxiQA) ;;
+        basa) store=Sensor; flags=(-WatchSensorQA -WatchBasaDepartureQA) ;;
         steering) store=Sensor; flags=(-WatchSensorQA -WatchSteeringQA) ;;
         reviewkeys) store=Plan; flags=(-WatchPlanningQA -WatchReviewKeysQA) ;;
         mission) store=Plan; flags=(-WatchPlanningQA -WatchMissionQA) ;;
@@ -61,14 +72,18 @@ run_suite() {
     echo "$(date -u '+%F %T UTC')  $name  ${width}x${height}" | tee -a "$root/progress.log"
     "$app/Contents/MacOS/Watchfloor-Mac-Shipping" "${flags[@]}" -RenderOffscreen \
         -ResX="$width" -ResY="$height" -ForceRes -windowed -NoAnalytics -NoSound \
-        -nosplash -unattended -userdir="$root/Player" >"$root/$name-$width.log" 2>&1 || {
+        -nosplash -unattended -userdir="$player" >"$root/$name-$width.log" 2>&1 || {
         tail -15 "$root/$name-$width.log" >&2
-        find "$root/Player" \( -name Failure.txt -o -name GeneratorFailure.txt \) -exec cat {} \;
+            find "$player" \( -name Failure.txt -o -name GeneratorFailure.txt \) -exec cat {} \;
         return 1
     }
-    id="$(cat "$qa/${store}Run.txt")"
-    [[ "$id" =~ ^[A-Fa-f0-9]{32}$ && "$id" != "$prior" ]] || { echo "Invalid or stale $name run ID" >&2; return 1; }
-    run="$qa/${store}Run/$id"
+    if [[ "$store" == Run ]]; then
+        run="$player/Saved/QA/Run"
+    else
+        id="$(cat "$qa/${store}Run.txt")"
+        [[ "$id" =~ ^[A-Fa-f0-9]{32}$ && "$id" != "$prior" ]] || { echo "Invalid or stale $name run ID" >&2; return 1; }
+        run="$qa/${store}Run/$id"
+    fi
     test -d "$run"
     printf '%s\n' "$run" >"$root/$name-$width.path"
     if [[ -e "$run/Failure.txt" ]]; then cat "$run/Failure.txt"; return 1; fi

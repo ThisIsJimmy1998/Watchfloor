@@ -2,6 +2,7 @@
 #include "Palette.h"
 #include "Sites.h"
 #include "OutbriefFile.h"
+#include "RecentDraw.h"
 #include "Engine/Texture2D.h"
 #include "GameFramework/PlayerController.h"
 #include "ImageUtils.h"
@@ -21,6 +22,25 @@ bool WriteAtomic(const FString& File,const FString& Data)
     if(!FFileHelper::SaveStringToFile(Data,*Temp,FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)) return false;
     return IFileManager::Get().Move(*File,*Temp,true,true);
 }
+int FreshWatchSeed()
+{
+    // Independent of Unreal's shared random stream, with exactly the same
+    // positive range accepted by the title's explicit seed field.
+    for(;;) {
+        const uint32 Candidate=FGuid::NewGuid().A & 0x7fffffffu;
+        if(Candidate && Candidate<0x7fffffffu) return int(Candidate);
+    }
+}
+
+std::uint64_t DrawSignature(wf::Sim& Sim)
+{
+    const auto Draw=Sim.request(wf::obj({{"op","brief"}}))["meta"]["requirement_draw"];
+    std::vector<std::string> Keys;
+    for(const char* Group:{"starters","injected"})
+        for(const auto& Key:Draw[Group].items()) Keys.push_back(Key.s());
+    return WatchDraw::Signature(std::move(Keys),Sim.heavy?8:6);
+}
+
 // Standard watch clocks stop at 24:00Z, but a vendor can quote a
 // delivery on the following day. Keep that time separate from watch time.
 FString DeliveryStamp(double T,bool Compact=false)
@@ -39,7 +59,7 @@ FIntRect ReceiptBox(float Width,float Height,float Scale,int SourceWidth,int Sou
 {
     const float Ratio=float(SourceWidth)/FMath::Max(SourceHeight,1);
     const float D=FMath::Min(76.f,42.f*Ratio),E=D/Ratio;
-    const float X=Width*.5f-180.f,Y=Height-117.f;
+    const float X=Width*.5f-180.f,Y=Height-184.f;
     return FIntRect(FMath::RoundToInt((X-D*.5f)*Scale),FMath::RoundToInt((Y-E*.5f)*Scale),
                     FMath::RoundToInt((X+D*.5f)*Scale),FMath::RoundToInt((Y+E*.5f)*Scale));
 }
@@ -82,14 +102,50 @@ void ACoralHUD::BeginWatch(bool Resume)
     if(!Resume) ID=FGuid::NewGuid().ToString();
     const auto Folder=Store/ID;
     IFileManager::Get().MakeDirectory(*Folder,true);
-    const int Seed=Restart?Game.seed:Manual?int(Entered):Preview?ReviewSeed:FMath::RandRange(1,9999999);
-    if(!Game.begin(Folder,Seed,Restart?Game.heavy:Heavy,Data,Restart)) { Say(Utf(Game.message)); return; }
+    const bool TrackDraw=!Resume && !Preview && !MenuQA;
+    const bool RandomStart=TrackDraw && !Manual;
+    const FString History=Store/(Heavy?TEXT("RecentHeavy.txt"):TEXT("RecentStandard.txt"));
+    WatchDraw::FRecent Recent;
+    if(TrackDraw && IFileManager::Get().FileSize(*History)>0 && IFileManager::Get().FileSize(*History)<=64) {
+        TArray<FString> Lines;
+        if(FFileHelper::LoadFileToStringArray(Lines,*History) && Lines.Num()==2) {
+            Recent.Last=FCString::Strtoui64(*Lines[0],nullptr,16);
+            Recent.Previous=FCString::Strtoui64(*Lines[1],nullptr,16);
+        }
+    }
+    const int Seed=Restart?Game.seed:Manual?int(Entered):Preview?ReviewSeed:FreshWatchSeed();
+    // Vary Red independently of the scenario draw. Resumes retain their
+    // original command seed and rules. Fixed legacy QA still tests old saves.
+    const int CommandSeed=Resume && !Restart ? 0 : Cells.QA ? 137 :
+        (Preview || MenuQA) ? 0 : FreshWatchSeed();
+    if(!Game.begin(Folder,Seed,Restart?Game.heavy:Heavy,Data,Restart,CommandSeed)) { Say(Utf(Game.message)); return; }
+    if(TrackDraw) {
+        auto Draw=DrawSignature(Game);
+        // Use the shipped generator for every candidate. No independent
+        // PIR sampler, no scans of historical exercises, no save, briefing
+        // or agent action until one whole exercise has been chosen.
+        for(int Attempt=1;RandomStart && Recent.Retry(Draw,Attempt);++Attempt) {
+            const FString Exercise=Folder/TEXT("Exercise.json"),Prior=Folder/TEXT("Prior.json");
+            auto& Files=IFileManager::Get();
+            if(!Files.Move(*Prior,*Exercise)) break;
+            if(!Game.begin(Folder,FreshWatchSeed(),Heavy,FString{},false,CommandSeed)) {
+                // Rules::open keeps its active VM if generation fails.
+                if(!Files.Move(*Exercise,*Prior,true,true)) { Say(TEXT("Could not restore the exercise.")); return; }
+                break;
+            }
+            Files.Delete(*Prior);
+            Draw=DrawSignature(Game);
+        }
+        Recent.Remember(Draw);
+    }
     // A quick-save receipt from the old watch can outlive a fast F9 restore.
     // Retire it only after the new watch is valid, before any load warnings.
     Notice.Reset(); NotifyUntil=0;
     Shelf.ShowTheatre=Restart;
     ClearImageLibrary(); Library.Cursor=0; Library.OrderPage=INDEX_NONE; Library.Back=Screen::Plan;
-    RedOrders=FRedOrders{};
+    RedOrders=FRedOrders{}; Out=FOutbriefView{};
+    OutPhoto=nullptr; ReplayMap=nullptr;
+    ResetCellWatch();
     Slot=Folder; Debrief=wf::J(); Work=FWatchDesk(); OutRow=OutTab=LogOffset=0;
     Rewinding=false; ResumeRate=1;
     Started=true; Pir=0; Asset=0; Rate=Game.now>=wf::Day?0:1; Orbital=false; Standoff=false; SeedEdit=false;
@@ -101,6 +157,8 @@ void ACoralHUD::BeginWatch(bool Resume)
     MapPreset(0);
     RestoreShelfView();
     SaveGame();
+    if(TrackDraw && CanLoad && Recent.Last)
+        WriteAtomic(History,FString::Printf(TEXT("%016llX\n%016llX\n"),uint64(Recent.Last),uint64(Recent.Previous)));
     // Resume and restored saves never replay the introductory briefing.
     if(!Resume && !MenuQA && (!Preview || MissionQA)) OpenMission(true);
 }
@@ -217,7 +275,7 @@ void ACoralHUD::DrawCaptureReceipt()
     if(Record.asset!=Asset || Utf(Record.id)!=ReceiptID) { ReceiptID.Reset(); return; }
     if(Pending>=0 || Clean || Elapsed<NotifyUntil || CollectorCursor!=INDEX_NONE ||
         !Work.LiveFixID.IsEmpty() || ShowAlert() || Game.state["intercept"].object()) return;
-    const float X=W*.5f-226, Y=H-146;
+    const float X=W*.5f-226, Y=H-213;
     const bool Ready=Record.available && Picture;
     const FLinearColor Accent=Ready?Teal:Gold;
     Plate(X-1,Y-1,454,61,9,Ink(0x07101b,.60f));
@@ -300,19 +358,25 @@ void ACoralHUD::DrawImages(bool Send)
         Work.ImageID.Reset();
         Picture=nullptr; ReferenceFrame=nullptr; Compare=false;
     }
-    else if(Work.ImageID!=Utf(Record.id))
+    else if(Work.ImageID!=Utf(Record.id) || Work.SheetTime!=(Game.now<Game.highWater?Game.now:-1.))
     {
-        Work.ImageID=Utf(Record.id); Work.Fixing=Work.Keys=Work.Tone=Work.NativePixels=false;
-        Work.LastFixQuery=-1; Work.Observation=Work.KeysOffset=Work.Measurements=0;
-        Work.Exposure=Work.Contrast=0;
+        const bool History=Game.now<Game.highWater;
+        Work.SheetTime=History?Game.now:-1.;
+        if(Work.ImageID!=Utf(Record.id))
+        {
+            Work.ImageID=Utf(Record.id); Work.Fixing=Work.Keys=Work.Tone=Work.NativePixels=false;
+            Work.LastFixQuery=-1; Work.Observation=Work.KeysOffset=0;
+            Work.Exposure=Work.Contrast=0;
+        }
         if(!Picture) Picture=LoadFrame(Slot,Shot);
         Work.Sheet=Game.request(wf::obj({{"op","worksheet"},{"imageData",true},{"shot",Record.id},{"t",Game.now}}));
-        if(!Work.Findings.Contains(Work.ImageID))
+        const auto Existing=Work.Sheet["finding"];
+        Work.Measurements=int(Existing["measured"].n());
+        if(History || !Work.Findings.Contains(Work.ImageID))
         {
-            auto& Entry=Work.Findings.Add(Work.ImageID);
-            const auto Existing=Work.Sheet["finding"];
+            auto& Entry=History?Work.Historical:Work.Findings.Add(Work.ImageID);
+            Entry.Answers.Reset();
             Entry.Note=Existing["note"].str();
-            Work.Measurements=int(Existing["measured"].n());
             for(const auto& Answer:Existing["answers"].items()) Entry.Answers.Add(Answer["id"].str(),Answer["answer"].str());
         }
     }
@@ -734,9 +798,9 @@ void ACoralHUD::Export()
     if(Game.now<wf::Day) return;
     if(!Debrief.object()) Debrief=Game.request(wf::obj({{"op","assess"},{"t",Game.now}}));
     const auto Events=Game.request(wf::obj({{"op","events"},{"limit",int(Game.state["eventCount"].n())},{"t",Game.now}}));
-    FString Data=TEXT("WATCHFLOOR    /    OPERATION CORAL SENTRY\n")+Game.rules.epoch+TEXT("   Seed ")+Num(Game.seed)+
+    FString Data=TEXT("WATCHFLOOR    /    OPERATION CORAL SENTRY\nClosed ")+CloseStamp()+TEXT("   Seed ")+Num(Game.seed)+
         TEXT("\n")+Num(Game.score())+TEXT(" / 100    ")+Debrief["band"].str()+TEXT("\n");
-    for(auto Item:Debrief["components"].items()) Data+=TEXT("\n")+Item["key"].str()+TEXT("    ")+Item["points"].str()+TEXT(" / ")+Item["weight"].str()+TEXT("    ")+Item["detail"].str();
+    for(auto Item:Debrief["components"].items()) Data+=TEXT("\n")+Item["key"].str()+TEXT("    ")+Item["points"].str()+TEXT(" / ")+Item["weight"].str()+TEXT("    ")+Item["detail"].str()+TEXT("\n    ")+Item["tip"].str();
     for(auto Row:Debrief["requirements"].items()) {
         auto P=Row["pir"];
         Data+=TEXT("\n\n")+P["id"].str()+TEXT("    ")+P["question"].str()+TEXT("\n")+P["truth"].str()+TEXT("\n")+Row["delivery"].str();
@@ -772,68 +836,4 @@ void ACoralHUD::Export()
 
 #include "RedOrders.inl"
 
-void ACoralHUD::DrawEnd()
-{
-    if(!Debrief.object()) Debrief=Game.request(wf::obj({{"op","assess"},{"t",Game.now}}));
-    const float X=W/2-597;
-    Label(TEXT("DAY 02    /    0000Z     +     ")+Game.rules.epoch.Left(10)+TEXT("    /    SEED ")+Num(Game.seed),X,62,15,Teal,2);
-    Label(TEXT("End of watch · outbrief"),X,101,48,Paper,3);
-    Label(Num(Game.score())+TEXT(" / 100"),X+1194,95,44,Teal,2,2);
-    Label(Debrief["band"].str(),X+1194,153,18,Fog,1,2);
-    if(Button(TEXT("PIRs"),X,195,212,43,OutTab==0?2:0)) OutTab=0;
-    if(Button(TEXT("Scoring criteria"),X+218,195,212,43,OutTab==1?2:0)) OutTab=1;
-    const bool Closed=Game.now>=wf::Day && Game.highWater>=wf::Day;
-    if(Closed && Button(TEXT("OPFOR decisions"),X+436,195,212,43,OutTab==2?2:0)) OutTab=2;
-    if(Closed && OutTab==2) DrawRedOrders(X);
-    else if(OutTab==1) {
-        int I=0;
-        for(auto Item:Debrief["components"].items()) {
-            const float Top=266+I++*50;
-            const float RateValue=FMath::Clamp(float(Item["rate"].n()),0.f,1.f);
-            Label(Item["key"].str().ToUpper(),X,Top,15,Paper,2);
-            Fill(X+164,Top+7,140,5,Rule); Fill(X+164,Top+7,140*RateValue,5,Teal);
-            Label(FString::Printf(TEXT("%4.1f / %2d"),Item["points"].n(),int(Item["weight"].n())),X+330,Top,16,Teal,2);
-            Label(Item["detail"].str(),X+455,Top,16,Fog,0,0,740);
-        }
-    } else {
-        auto Rows=Debrief["requirements"];
-        for(int I=0;I<Rows.count();++I) {
-            const auto Row=Rows[I]; const float Top=263+I*56;
-            const auto P=Row["pir"];
-            Fill(X,Top,601,53,OutRow==I?Raised:Panel);
-            Label(P["id"].str(),X+14,Top+16,15,OutRow==I?Teal:Paper,2);
-            Label(P["title"].str(),X+93,Top+15,16,Paper,1,0,289);
-            Label(Row["delivery"].str(),X+581,Top+16,15,Row["timeliness"].n()?Teal:Gold,0,2,185);
-            if(Tap(X,Top,601,53)) OutRow=I;
-        }
-        const auto Row=Rows[OutRow], P=Row["pir"];
-        float Top=268;
-        auto Paragraph=[&](FString Body,FLinearColor Tint) {
-            Body.ReplaceInline(TEXT("\n"),TEXT(" "));
-            while(!Body.IsEmpty() && Top<713) {
-                int Cut=FMath::Min(63,Body.Len());
-                if(Body.Len()>Cut) {
-                    int Split=Body.Left(Cut).Find(TEXT(" "),ESearchCase::CaseSensitive,ESearchDir::FromEnd);
-                    if(Split>3) Cut=Split;
-                }
-                Label(Body.Left(Cut),X+646,Top,17,Tint,0,0,540); Top+=24;
-                Body=Body.Mid(Cut).TrimStart();
-            }
-            Top+=18;
-        };
-        Paragraph(P["question"].str(),Paper);
-        Paragraph(P["truth"].str(),Teal);
-        Paragraph(TEXT("Evidence    /    ")+Row["state"]["state"].str()+TEXT("     •     ")+Num(Row["shots"].count())+TEXT(" images"),Fog);
-        for(auto Note:Row["review"]["notes"].items()) Paragraph(Note.str(),Gold);
-    }
-    Stroke(X,730,X+1194,730,Rule);
-    if(Button(TEXT("Save the outbrief"),X,762,227,54)) Export();
-    if(Button(TEXT("Review watch"),X+239,762,227,54))
-    {
-        // Each new outbrief opens on the PIRs, including after scoring review.
-        OutTab=0;
-        RedOrders=FRedOrders{};
-        OpenLogTab(0); ReviewTime(wf::Day-1);
-    }
-    if(Button(TEXT("Return to briefing"),X+938,762,256,54,1,18)) { SaveGame(); Page=Screen::Brief; }
-}
+#include "Outbrief.inl"

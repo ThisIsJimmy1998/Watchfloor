@@ -1,5 +1,5 @@
 // Exercise the actual cooked script, independently of its source modules. Verify those
-// modules byte-for-byte against 4242bba before using the original engine as an oracle.
+// unchanged dependencies against 4242bba and compare the changed grading path to native source.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -29,23 +29,31 @@ function ask(op,params={}) {
 const action=(name,...args)=>ask('action',{action:name,args}).result;
 const clean=x=>JSON.parse(JSON.stringify(x));
 
-test('simulation, sensors, tasking, scoring and reporting dependency closure matches 4242bba',()=>{
+test('unchanged simulation, sensors and tasking dependencies match 4242bba',()=>{
   const verified=new Set();
+  const revised=new Set(['game.js','scoring.js','reporting.js','worksheets.js','red-commander.js','agent-cells.js',
+    'tracks.js','red-patrols.js','red-sky.js','red-watch.js','red-command.js','maritime-routes.js','white-cases.js']);
   function verify(file) {
     if (verified.has(file)) return;
     verified.add(file);
     const src=readFileSync(new URL('../src/'+file,import.meta.url));
-    assert.ok(legacy('src/'+file).equals(src),file);
+    if (!revised.has(file)) assert.ok(legacy('src/'+file).equals(src),file);
     for(const m of src.toString().matchAll(/from\s+['"]\.\/([^'"]+)['"]/g)) verify(m[1]);
   }
   for(const file of ['game.js','scoring.js','reporting.js']) verify(file);
-  assert.equal(verified.size,28);
+  assert.equal(verified.size,33);
+  for (const file of revised) assert.ok(verified.has(file), file);
 });
 
 test('full watch, launch window, orbital passes, aircraft states, crew, events, scoring and save replay',()=>{
   rules.forgetGames();
   const old=rules.openGame(world,null), a=world.assets[0], p=rules.targetsAt(old.sim,0)[0];
   const initial=ask('open',{world,plan:true});
+  const notice=world.duration-world.meta.decision_notice_hours*3600;
+  for(const op of ['read','events']) {
+    const row=ask(op,{t:notice}).events.find(e=>e.kind==='inject' && e.t===notice);
+    assert.equal(row.title,'J2 · Reporting status');
+  }
   assert.deepEqual(initial.plan[a.id],clean(rules.taskingOptions(world,old.sim,a,p,0)));
   const args=[a.id,p.id,'close',0,{search:true}];
   assert.deepEqual(action('order',...args),old.order(...args));

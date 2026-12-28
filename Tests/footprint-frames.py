@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
+from feed_pixels import check_clean, check_ready, shutter_box
 
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('run',type=Path)
@@ -71,7 +72,12 @@ for n,zoom in enumerate((1,2.25,.25,2.25),1):
         assert strip.mean()>50 and strip.std()>3,(n,'HUD in PNG')
     photos.append(delivered)
     preview=pixels(run/f'QA-{n:02}.png')
-    assert (preview[108:129,logical-136:logical-44,1]>155).sum()>45,(n,'live elevation')
+    # At this EO pass, GSD and NIIRS precede EL in the second telemetry row.
+    elevation=preview[129:153,402:494,1]
+    assert (elevation>155).sum()>45 and np.median(elevation)<130,(n,'live elevation')
+    x,y,r,b=shutter_box(logical)
+    check_ready(preview[y:b,x:r])
+    check_clean(delivered[y:b,x:r])
     live.append(preview)
 for i in (1,2):
     assert delta(live[0],live[i])>9,('preview did not zoom',i)

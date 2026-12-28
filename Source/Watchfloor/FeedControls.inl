@@ -131,44 +131,62 @@ void ACoralHUD::DrawCollectors()
 bool ACoralHUD::DrawFeedSelection(const wf::Camera& C)
 {
     const auto& A=Game.assets[Asset];
-    // camera-session.js counts exposures for this collector at the
-    // displayed time, including orders still awaiting delivery.
-    const bool AllowSwitch=Game.now>=Game.highWater;
-    const bool CollectorButton=AllowSwitch && Button(TEXT(""),158,15,161,40);
-    int ExposureCount=0;
-    for(const auto& Photo:Game.shots)
-        if(Photo.asset==Asset) ++ExposureCount;
-    Label(Utf(A.id)+(AllowSwitch?TEXT("   Tab"):TEXT("")),238.5f,16,16,Paper,5,1,149);
-    Label(Num(ExposureCount)+(ExposureCount==1?TEXT(" exposure"):TEXT(" exposures")),238.5f,35,14,Fog,5,1,149);
-    if(CollectorButton)
-    {
-        CollectorCursor=Asset;
-        Dragging=false;
-        Work.LiveFixID.Reset();
-        return true;
+    const auto Aqua=Ink(0xa1f2e8);
+    const auto Keycap=[&](float X, float Width, bool Enabled=true, bool Selected=false) {
+        const bool Hot=Enabled && Inside(X,33,Width,55);
+        Plate(X,33,Width,55,6,Selected?Aqua:Hot?Ink(0x80bdbd):Ink(0x49616c,.82f));
+        Plate(X+1,34,Width-2,53,5,Selected?Ink(0xd6fbfa):Hot?Ink(0x194255):Ink(0x071520,.94f));
+        return Tap(X,33,Width,55) && Enabled;
+    };
+    if(Keycap(43,89)) { Page=Screen::Plan; PanelClosed=false; return true; }
+    Stroke(61,60,76,60,Paper,1.6f);
+    for(int I:{-1,1}) Stroke(61,60,68,60+I*7,Paper,1.6f);
+    Label(TEXT("Map"),102,51,15,Paper,1,1);
+    if(Keycap(141,167,Game.now>=Game.highWater)) {
+        CollectorCursor=Asset; Work.LiveFixID.Reset(); FeedDrag={}; return true;
     }
-    const auto Targets=FeedTargets(C);
-    const int32 At=Targets.Find(C.pir);
-    const bool CanOrder=A.field>=0 && A.phase!=wf::Phase::Lost && Game.now>=Game.highWater && Work.LiveFixID.IsEmpty();
-    const float End=W*.45f-12-(CanOrder?91:0);
-    if(CanOrder && Button(TEXT("Task"),End+7,15,84,40,0,16)) { OpenFeedMenu(false); return true; }
-    if(Targets.Num()>1 && At!=INDEX_NONE)
+    Label(Utf(wf::name(A.mode())),164,52,14,Aqua,2,1,36);
+    Fill(186,53,1,15,Ink(0xb9d4da,.34f));
+    Label(Utf(A.id),198,51,15,Paper,1,0,78);
+    for(int I:{-1,1}) Stroke(286,63,286+I*5,58,Paper,1.4f);
+    const bool Task=A.field>=0 && A.phase!=wf::Phase::Lost && Game.now>=Game.highWater;
+    if(Task)
     {
-        if(Button(TEXT("<"),329,15,39,40)) { CycleFeedTarget(-1); return true; }
-        if(Button(TEXT(">"),End-39,15,39,40)) { CycleFeedTarget(1); return true; }
-        const auto& P=Game.pirs[C.pir];
-        Label(Utf(P.id)+TEXT("   ")+Num(At+1)+TEXT(" / ")+Num(Targets.Num()),378,12,13,Teal,2,0,End-428);
-        Label(Utf(P.title),378,31,16,Paper,1,0,End-428);
+        if(Keycap(316,89,Work.LiveFixID.IsEmpty())) { OpenFeedMenu(false); return true; }
+        Ring(341,57,5.4f,Paper,1.5f); Disc(341,57,2,Paper);
+        for(int I:{-1,1}) Stroke(341+I*5,59,341,69,Paper,1.5f);
+        Label(TEXT("Task"),378,51,15,Paper,1,1);
     }
-    else
+    if(A.modes.size()>1)
     {
-        const FString Context=C.field>=0?FString(TEXT("AIRFIELD")):
-            C.pir>=0?Utf(Game.pirs[C.pir].id):C.orbitalPreview?FString(TEXT("ORBIT")):FString(TEXT("COLLECTOR"));
-        const FString Subject=C.field>=0?Utf(Game.fields[C.field].name):
-            C.pir>=0?Utf(Game.pirs[C.pir].title):C.orbitalPreview?FString(TEXT("Ground track")):Utf(A.type);
-        Label(Context,340,12,13,Teal,2,0,End-350);
-        Label(Subject,340,31,16,Paper,1,0,End-350);
+        for(int I=0;I<int(A.modes.size());++I) {
+            const auto Mode=A.modes[I];
+            const float X=(Task?414:316)+104*I;
+            const bool Selected=A.sensor==I;
+            const bool Enabled=C.data["sensors"][I]["ok"].b() && Work.LiveFixID.IsEmpty();
+            if(Keycap(X,103,Enabled,Selected) && !Selected) {
+                SelectFeedMode(I);
+                return true;
+            }
+            Label(Utf(wf::name(Mode)),X+21,52,13,Selected?Navy:Enabled?Aqua:Fog,2,1,32);
+            const TCHAR* Short=Mode==wf::Mode::EO?TEXT("Camera"):Mode==wf::Mode::IR?TEXT("Infrared"):TEXT("Radar");
+            Label(Short,X+66,51,14,Selected?Navy:Enabled?Paper:Ink(0x788b93),5,1,60);
+        }
     }
-    if(C.live && Button(TEXT("Grid   G"),W-396,14,92,42,FeedGrid?2:0,16)) FeedGrid=!FeedGrid;
+
+    if(Keycap(W-125,82,Work.LiveFixID.IsEmpty())) { OpenFeedMenu(true); return true; }
+    Label(Num(Rates[Rate?Rate:ResumeRate])+TEXT("×"),W-92,51,15,Aqua,2,1,48);
+    for(int I:{-1,1}) Stroke(W-61,63,W-61+I*4,59,Aqua,1.5f);
+    if(Tap(W-285,33,146,55)) { if(Rate) { ResumeRate=Rate; Rate=0; } else Rate=ResumeRate; }
+    const bool Past=Game.now<Game.highWater;
+    const auto Lamp=Past || !Rate?Gold:Aqua;
+    if(Inside(W-285,33,146,55)) Plate(W-285,33,146,55,6,Ink(0x12394b,.78f));
+    const FString State=Inside(W-285,33,146,55)?(Rate?TEXT("PAUSE"):TEXT("PLAY")):
+        Past?TEXT("REPLAY"):Rate?TEXT("LIVE"):TEXT("PAUSED");
+    Disc(W-153-TextWidth(State,13,2),48,3,Lamp);
+    Label(State,W-145,40,13,Lamp,2,2);
+    Label(Clock(Game.now).Left(8)+TEXT(" UTC"),W-145,60,17,Paper,2,2);
+    if(Keycap(W-411,116)) { NextWatchEvent(); if(!Rate && Page!=Screen::End) Rate=ResumeRate; return true; }
+    Label(TEXT("Next event"),W-353,51,15,Paper,5,1);
     return false;
 }

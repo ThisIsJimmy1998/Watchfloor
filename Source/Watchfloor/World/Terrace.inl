@@ -92,6 +92,7 @@
             Solid.Drum({Unit,Y+1.7,H+1.38},.83,.14,Color(0x55585a),10);
         }
     };
+#include "CourtCars.inl"
     // Keep aisle widths and the roof equipment independent of aircraft
     // randomisation. All court coordinates lie inside the graded area.
     for(double X:{1484.,1673.,2017.,2337.,2660.,3112.})
@@ -109,10 +110,7 @@
             constexpr uint32 Paints[]={0x595d60,0xbeb6a5,0x888e8b,0x384658,0x76423f,0xb5b5ae};
             const auto Finish=Color(Paints[Lots.RandRange(0,5)]);
             const double A=Bay+Lots.FRandRange(-.35f,.35f), B=Y+1.55;
-            Solid.Block({A,B,.18},{4.15,1.64,.52},Color(0x242320));
-            Solid.Block({A,B,.69},{4.58,1.83,.61},Finish);
-            Solid.Block({A-.25*S,B,1.21},{2.72,1.63,.45},Glass*.6f);
-            Solid.Block({A-.31*S,B,1.47},{2.24,1.68,.09},Finish);
+            ParkCar(A,B,S,Finish,(I+FMath::RoundToInt(X))%3==0);
         }
     }
     Office(1362.,520.,47.,24.,7.8);

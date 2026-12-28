@@ -2,8 +2,10 @@
 // original meshes at 4242bba, preserving their colour, radar and heat data.
 // An optional third argument sends the output to a verification directory.
 import {resolve} from 'node:path';
+import {readFileSync,writeFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {src,save} from './visitors.mjs';
+import {finishVehicle} from './yard-vehicle.mjs';
 
 const {vehicles}=await import(src+'target-vehicles.js');
 const {ferryCrowd}=await import(src+'ferry-crowd.js');
@@ -48,6 +50,10 @@ function bake(name,source,length,width,height,person=false) {
 // original shared mesh for one item is exported in each case.
 for(let j=0;j<3;j++) bake('coach'+j,vehicles.bus(group,j,0,0).geometry,11.,2.57,3.42);
 bake('vehicle',vehicles.vehicle(group,0,0,0).geometry,6.8,2.57,2.94);
+const vehicle=new URL(prefix+'vehicle.wfr',new URL('../../Content/Art/Models/',import.meta.url));
+const detailed=finishVehicle(readFileSync(vehicle));
+writeFileSync(vehicle,detailed);
+console.log('vehicle after detailing',detailed.readUInt32LE(4),'vertices,',detailed.readUInt32LE(8)/3,'triangles');
 bake('cradle',vehicles.mines(group,0,0,1,1).geometry,3.8,2.4,2.21);
 
 for(let j=0;j<2;j++){

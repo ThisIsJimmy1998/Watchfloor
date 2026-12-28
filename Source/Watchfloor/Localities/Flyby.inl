@@ -1,6 +1,7 @@
 #pragma once
 #include "../World/Visitors.inl"
 #include "PatrolLight.h"
+#include "PatrolPass.h"
 
 // Flybys share the original visitors' curved navigation lights. Patrol
 // fighters have closed bays. Each drone carries its own rotor and pivot.
@@ -149,15 +150,20 @@ struct FPlane
     bool Seen=false;
 };
 
-void Update(FFlightWorld& World,const wf::J& Rows,double Time,double Heading,
-            const FTransform& Eye,double Focal,double Height,const PatrolLight::Atmosphere& Sky)
+enum class EClosePass { Absent, Visible, Cleared };
+
+EClosePass Update(FFlightWorld& World,const wf::J& Rows,double Time,double Heading,
+            const FTransform& Eye,double Focal,double Height,const PatrolLight::Atmosphere& Sky,
+            const WatchEscort::Lens& Sight)
 {
     auto* Root=World.Root();
-    if(!Root) return;
+    if(!Root) return EClosePass::Absent;
     struct FLayer
     {
         TWeakObjectPtr<AActor> Root;
         TMap<FString,FPlane> Planes;
+        TWeakObjectPtr<UProceduralMeshComponent> Escorts[2];
+        bool HadPass=false;
     };
     static TArray<FLayer> Layers;
     const auto Poses=Rows.items();
@@ -165,7 +171,7 @@ void Update(FFlightWorld& World,const wf::J& Rows,double Time,double Heading,
     auto* Group=Layers.FindByPredicate([&](const FLayer& L){ return L.Root.Get()==Root; });
     if(!Group)
     {
-        if(Poses.IsEmpty()) return;
+        if(Poses.IsEmpty() && Sight.Age<0.) return EClosePass::Absent;
         Group=&Layers.AddDefaulted_GetRef();
         Group->Root=Root;
     }
@@ -209,5 +215,45 @@ void Update(FFlightWorld& World,const wf::J& Rows,double Time,double Heading,
         if(Plane.Body.IsValid()) Plane.Body->DestroyComponent();
         It.RemoveCurrent();
     }
+    // The free sight already has its own patrol positions. Only the
+    // cued, live optical sight supplies a non-negative formation age.
+    bool Visible=false;
+    for(int32 Wing=0;Wing<2;++Wing)
+    {
+        auto& Jet=Group->Escorts[Wing];
+        if(Sight.Age<0.)
+        {
+            if(Jet.IsValid()) Jet->DestroyComponent();
+            Jet.Reset();
+            continue;
+        }
+        const auto P=WatchEscort::At(Sight,Wing);
+        // Include the entire turning airframe, even near a frame edge.
+        const double HalfWidth=(P.Depth+14.)*.5*Sight.Span/Sight.Range+14.;
+        if(FMath::Abs(P.Across)>HalfWidth)
+        {
+            if(Jet.IsValid() && Jet->IsVisible()) Jet->SetVisibility(false);
+            continue;
+        }
+        if(!Jet.IsValid())
+        {
+            Jet=WatchArt::Spawn(Root,Root->GetRootComponent(),TEXT("flyby_patrol"),FVector::ZeroVector);
+            if(!Jet.IsValid()) continue;
+            // The projected formation must never cast a false shadow at
+            // the site. Only these bodies participate in the deck mask.
+            Jet->SetCastShadow(false);
+            Jet->SetRenderCustomDepth(true);
+            Jet->ComponentTags.Add(Wing?TEXT("WatchPatrolWing"):TEXT("WatchPatrolLead"));
+        }
+        const FRotator Pose(P.Pitch,Eye.Rotator().Yaw+P.Yaw,P.Roll);
+        const FVector Centre=Eye.TransformPosition(FVector(P.Depth,P.Across,P.Above)*100.);
+        // Pivot is the original gear datum, 2.55 m below the fuselage.
+        Jet->SetWorldLocationAndRotation(Centre-Pose.RotateVector(FVector(0.,0.,255.)),Pose);
+        if(!Jet->IsVisible()) Jet->SetVisibility(true);
+        Visible=true;
+    }
+    const bool WasVisible=Group->HadPass;
+    Group->HadPass=Visible;
+    return Visible?EClosePass::Visible:WasVisible?EClosePass::Cleared:EClosePass::Absent;
 }
 }

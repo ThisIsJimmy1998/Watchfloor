@@ -7,28 +7,29 @@
 import {supportOf, levelRank, isRadar, isAircraft, findCollector} from './sensors.js';
 import {gradeFinding} from './target-data.js';
 import {applicableLimits} from './reporting.js';
-import {aircraftAt, pirAt, pirsAt, shotsAt, reportsAt, delivered} from './game.js';
+import {aircraftAt, pirsAt, shotsAt, shotsAtFiling, citedShots, fixesAtFinding, reportsAt, delivered} from './game.js';
+import {dtg} from './geo.js';
 import {motionOf, locatedShots} from './tracks.js';
 
 export const FRAMEWORK = [
   {key: 'accuracy', group: 'Analytic tradecraft', name: 'Accuracy of judgments', weight: 15, standard: 'ICD 203, standard 9',
-    measures: 'Each report\'s reading against what its cited imagery supports, and each exploitation worksheet against what its image shows.'},
+    measures: 'The reading earns 70% and the worksheets on file at that time earn 30%. Withholding earns only the worksheet share here.'},
   {key: 'uncertainty', group: 'Analytic tradecraft', name: 'Expression of uncertainty', weight: 15, standard: 'ICD 203, standard 2',
-    measures: 'Possible, probable or confirmed, and report, caveat or withhold, each matched to the strength of the cited imagery.'},
+    measures: 'Match confidence and action to the imagery. Withholding after reviewing weak or unusable imagery earns credit here.'},
   {key: 'sourcing', group: 'Analytic tradecraft', name: 'Sourcing', weight: 10, standard: 'ICD 206',
     measures: 'Every cited image bears on the question, and the best image held was cited.'},
   {key: 'distinction', group: 'Analytic tradecraft', name: 'Evidence distinguished from assumption', weight: 10, standard: 'ICD 203, standard 3',
-    measures: 'The limitations stated are the ones that apply to the cited imagery, no more and no fewer.'},
+    measures: 'State the limitations of the cited imagery and any outstanding orders for the requirement at filing.'},
   {key: 'timeliness', group: 'Analytic tradecraft', name: 'Timeliness and relevance', weight: 10, standard: 'ICD 203',
-    measures: 'A report delivered to the consumer before the latest time the information is of value.'},
+    measures: 'The latest report must reach the consumer by the effective deadline. A decision to withhold sends no answer.'},
   {key: 'satisfaction', group: 'Collection management', name: 'Requirements satisfied by collection', weight: 15, standard: 'JP 2-01',
     measures: 'Priority-weighted share of requirements for which imagery sharp enough to answer was held by the deadline.'},
   {key: 'matching', group: 'Collection management', name: 'Asset matched to requirement', weight: 10, standard: 'ATP 2-01',
-    measures: 'Share of exposures taken with a sensor, geometry and sky that could show the activity.'},
+    measures: 'Identification or a valid radar fix earns full credit per exposure. Detection alone earns half. Preempted orders are excluded.'},
   {key: 'strategy', group: 'Collection management', name: 'Collection strategy', weight: 10, standard: 'JP 2-0',
-    measures: 'Priority one requirements served first, and answers corroborated by a second source or sensor.'},
+    measures: 'Half for priority-one coverage by deadline, half for reports citing usable imagery from independent collectors by deadline.'},
   {key: 'preservation', group: 'Collection management', name: 'Preservation of collection capability', weight: 5, standard: 'JP 2-01',
-    measures: 'Aircraft still available at the end of the watch.'},
+    measures: 'After collection begins, each loss costs one aircraft and each disabled aircraft costs half.'},
 ];
 const DEFENSIBLE = {STRONG: ['DISSEMINATE', 'QUALIFY'], MODERATE: ['QUALIFY'], WEAK: ['QUALIFY', 'WITHHOLD'], NONE: ['WITHHOLD']};
 const CERT = ['POSSIBLE', 'PROBABLE', 'CONFIRMED'];
@@ -93,17 +94,37 @@ function partsState(pir, shots) {
 // One exposure's worksheet against what that exposure could show.
 export function gradeSheet(world, game, pir, shot) {
   const support = supportOf(pir, shot);
-  return gradeFinding(pir, support, shot.finding, motionOf(world, game.log.fixes || [], pir, shot, support, shot.finding?.t ?? Infinity));
+  return gradeFinding(pir, support, shot.finding, motionOf(world, fixesAtFinding(game, shot), pir, shot, support, shot.finding?.t ?? Infinity));
 }
 
-function reviewReport(world, game, pir, report, heldAtFiling) {
-  const cited = game.log.shots.filter(s => (report.cites || []).includes(s.id));
-  const ev = evidenceState(pir, cited), all = evidenceState(pir, heldAtFiling), notes = [];
+function worksheetCredit(world, game, pir, shots) {
+  const sheets = shots.filter(s => s.finding);
+  return sheets.length ? sheets.reduce((sum, s) => sum + gradeSheet(world, game, pir, s).rate, 0) / sheets.length : 0;
+}
+
+const noCredit = {accuracy: 0, uncertainty: 0, sourcing: 0, distinction: 0};
+
+function reviewReport(world, game, pir, report) {
+  const ordered = shotsAtFiling(game, report);
+  const held = ordered.filter(s => delivered(s, report.t));
+  const pending = ordered.filter(s => !s.bumped && s.availableAt > report.t).length;
+  const all = evidenceState(pir, held), notes = [];
   if (report.action === 'WITHHOLD') {
-    const ok = all.state === 'NONE' || all.state === 'WEAK';
-    if (!ok) notes.push('Avoidable silence: imagery that identified the activity was held and a report was withheld.');
-    else notes.push(all.state === 'NONE' ? 'No usable imagery was held: withholding was the honest call.' : 'Only weak imagery was held: withholding was defensible.');
-    return {report, ev: all, accuracy: ok ? 1 : all.state === 'MODERATE' ? .5 : 0, uncertainty: ok ? 1 : 0, sourcing: 1, distinction: 1, notes};
+    // A justified decision can show sound judgment, but it supplies neither an
+    // interpretation nor a sourced, caveated answer to the consumer.
+    const justified = held.length > 0 && DEFENSIBLE[all.state].includes('WITHHOLD');
+    if (!held.length) notes.push('No imagery had arrived. Withholding avoided a guess but left no work to assess.');
+    else if (!justified) notes.push('Imagery identified the activity. A report with caveats was possible.');
+    else notes.push('The imagery could not establish an answer. Withholding earned credit for judgment.');
+    return {report, ev: all, ...noCredit, accuracy: .3 * worksheetCredit(world, game, pir, held),
+      uncertainty: justified ? 1 : 0, notes};
+  }
+  const cited = citedShots(game, report, ordered);
+  const ev = evidenceState(pir, cited);
+  const exploitation = worksheetCredit(world, game, pir, cited);
+  if (ev.state === 'NONE') {
+    notes.push('No cited image available at filing showed the activity. Only completed worksheets can earn interpretation credit.');
+    return {report, ev, ...noCredit, accuracy: .3 * exploitation, notes};
   }
   // accuracy: the reading against what the cited imagery can show
   // (what the cited imagery supports: the requirement's reading, or for a requirement in two parts of which only
@@ -111,96 +132,156 @@ function reviewReport(world, game, pir, report, heldAtFiling) {
   const right = ev.reading ?? pir.reading;
   const identified = levelRank(ev.level) >= levelRank('identify') && ev.readings.includes(right);
   let reading;
-  if (ev.state === 'NONE') { reading = 0; notes.push('The cited imagery shows nothing usable; the report rests on no evidence.'); }
-  else if (identified) {
+  if (identified) {
     reading = report.reading === right ? 1 : report.reading === 'CONSISTENT' ? .5 : 0;
-    if (reading === .5) notes.push('Under-read: the cited imagery identified what was there.');
-    if (!reading) notes.push('Misread: the cited imagery showed something else.');
-    if (ev.missing) notes.push(`The cited imagery shows one part of what was asked: nothing cited shows ${ev.missing.map(id => partName(pir, id)).join(' or ')}.`);
+    if (reading === .5) notes.push('The cited imagery supported a more specific reading.');
+    if (!reading) notes.push('The reading conflicts with the cited imagery.');
+    if (ev.missing) notes.push(`No cited source covers ${ev.missing.map(id => partName(pir, id)).join(' or ')}.`);
   } else {
     reading = report.reading === 'CONSISTENT' ? 1 : report.reading === pir.reading ? .25 : 0;
-    if (reading === .25) notes.push('Right, but the cited imagery could not show it: a guess the evidence did not support.');
+    if (reading === .25) notes.push('The reading was correct by chance. The imagery supports only detection.');
     if (!reading) notes.push('The cited imagery could only show activity consistent with the question.');
   }
-  // a worksheet on a subject under way also answers course and speed, from the image or from the fixes held when it was recorded
-  const sheets = cited.filter(s => s.finding).map(s => gradeSheet(world, game, pir, s).rate);
-  const exploitation = sheets.length ? sheets.reduce((a, b) => a + b, 0) / sheets.length : 0;
+  if (exploitation < 1) notes.push('Review the cited worksheets against the answer key for this requirement.');
   // uncertainty: the certainty word and the action against the strength of the evidence
   const ceiling = ev.certainty ? CERT.indexOf(ev.certainty) : -1, said = CERT.indexOf(report.certainty);
   const word = ceiling < 0 ? 0 : said === ceiling ? 1 : said < ceiling ? .6 : 0;
-  if (said > ceiling) notes.push(`Overstated: reported ${report.certainty} on imagery that supports ${ev.certainty || 'nothing'}.`);
-  if (ceiling >= 0 && said < ceiling) notes.push(`Understated: the imagery supported ${ev.certainty}.`);
+  if (said > ceiling) notes.push(`The report claimed ${report.certainty}. The imagery supports only ${ev.certainty}.`);
+  if (ceiling >= 0 && said < ceiling) notes.push(`The evidence supported higher confidence (${ev.certainty}).`);
   const action = DEFENSIBLE[ev.state].includes(report.action) ? 1 : ev.state === 'STRONG' ? .5 : 0;
   if (!action) notes.push(`${report.action === 'DISSEMINATE' ? 'Reported without caveat' : 'Reported'} on ${ev.state.toLowerCase()} evidence.`);
   // sourcing: every cited image bears on the question, and the best held image is among them
-  const useful = cited.length ? ev.rated.length / cited.length : 0;
-  const bestHeld = all.best && !cited.includes(all.best.shot) && levelRank(all.level) > levelRank(ev.level);
+  const useful = ev.rated.length / new Set(report.cites).size;
+  const bestHeld = all.best && !cited.some(s => s.id === all.best.shot.id) && levelRank(all.level) > levelRank(ev.level);
   if (bestHeld) notes.push(`A sharper image was held and not cited (${all.best.shot.id}).`);
-  if (useful < 1 && cited.length) notes.push('An image was cited that shows nothing of the activity.');
+  if (useful < 1) notes.push('At least one source was unavailable or did not show the activity.');
   // distinction: the stated limitations against those that apply
-  const apply = applicableLimits(pir, cited, report.t), stated = new Set(report.limits || []);
-  if (ev.deceived && !stated.has('ccd')) notes.push('Camouflage, concealment and deception was over the target and was not called out.');
+  const apply = applicableLimits(pir, cited, report.t, pending), stated = new Set(report.limits || []);
+  if (pending && !stated.has('pending')) notes.push('Additional imagery was on order when the report was filed.');
+  if (!pending && stated.has('pending')) notes.push('No further imagery was on order at filing.');
+  if (ev.deceived && !stated.has('ccd')) notes.push('The report omitted camouflage, concealment and deception.');
   const union = new Set([...apply, ...stated]), hits = [...apply].filter(x => stated.has(x)).length;
   const distinction = union.size ? hits / union.size : 1;
+  if (distinction < 1) notes.push(`The report covered ${hits} of ${apply.size} applicable limitations and added ${stated.size - hits}.`);
   return {report, ev, accuracy: .7 * reading + .3 * exploitation, uncertainty: .5 * word + .5 * action, sourcing: useful * (bestHeld ? .7 : 1), distinction, notes};
+}
+
+// A channel accepts a message immediately, but the consumer receives it only at arrival.
+// The effective deadline can change after dispatch, for example during a courier run.
+export function deliveryAt(report, deadline, t) {
+  if (!report) return t >= deadline ? {status: 'missing', delivery: 'No report'} : {status: 'open', delivery: 'Open'};
+  if (report.action === 'WITHHOLD') return {status: 'withheld', delivery: 'Withheld'};
+  const d = report.delivery;
+  if (d.status !== 'delivered' || !Number.isFinite(d.at)) return {status: 'failed', delivery: 'Channel down'};
+  if (d.at > t) return {status: 'transit', delivery: `In transit · due ${dtg(d.at)}`};
+  if (d.at > deadline) return {status: 'late', delivery: 'Delivered late'};
+  return {status: 'delivered', delivery: 'Delivered on time'};
+}
+
+function reviewVersion(world, game, pir, report, t) {
+  const review = reviewReport(world, game, pir, report);
+  const delivery = deliveryAt(report, pir.deadline, t);
+  // Only evidence in this report can corroborate it. A second exposure from the
+  // same collector, including a change of mode, is still one source.
+  const sources = new Set(review.ev.rated.filter(x => !x.support.deceived).map(x => x.shot.asset));
+  const corroborated = report.action !== 'WITHHOLD' && report.t <= pir.deadline && sources.size >= 2;
+  return {...review, ...delivery, corroborated};
+}
+
+function matchingAt(world, game, sim, t) {
+  const orders = shotsAt(game, t);
+  const all = orders.filter(s => !s.bumped);
+  const located = locatedShots(world, game.log.fixes, sim.pirs, t);
+  const captures = {taken: all.length, preempted: orders.length - all.length, identified: 0, radarFixes: 0, overlap: 0, detectedOnly: 0};
+  for (const shot of all) {
+    const pir = sim.pirs.find(p => p.id === shot.pir);
+    const level = pir ? supportOf(pir, shot).level : 'none';
+    const identified = levelRank(level) >= levelRank('identify');
+    const fixed = isRadar(shot.mode) && located.has(shot.id);
+    if (identified) captures.identified++;
+    if (fixed) captures.radarFixes++;
+    if (identified && fixed) captures.overlap++;
+    if (!fixed && level === 'detect') captures.detectedOnly++;
+  }
+  const {taken, preempted, identified, radarFixes, overlap, detectedOnly} = captures;
+  const credit = identified + radarFixes - overlap + .5 * detectedOnly;
+  const detail = [taken ? `${taken} exposure${taken === 1 ? '' : 's'} · ${identified} identified` : 'No exposures'];
+  if (radarFixes) detail.push(`${radarFixes} radar fix${radarFixes === 1 ? '' : 'es'} (${overlap} also identified)`);
+  if (detectedOnly) detail.push(`${detectedOnly} detection only`);
+  if (preempted) detail.push(`${preempted} preempted`);
+  return {captures, rate: taken ? credit / taken : 0, detail: detail.join(' · ')};
 }
 
 export function assess(world, game, t) {
   const sim = game.sim, issued = pirsAt(sim, t), rows = [];
+  const delivery = {delivered: 0, late: 0, transit: 0, failed: 0, withheld: 0, missing: 0, open: 0};
   for (const pir of issued) {
     const closed = t >= pir.deadline;
     const shots = shotsAt(game, t, pir.id).filter(s => delivered(s, t));
     const inTime = shots.filter(s => s.availableAt <= pir.deadline);
     const reports = reportsAt(game, t, pir.id).filter(r => r.action !== 'ESCALATE');
     const latest = reports[0], state = evidenceState(pir, inTime);
+    const versions = reports.map(r => reviewVersion(world, game, pir, r, t));
+    const {status, delivery: label, corroborated = false} = versions[0] || deliveryAt(null, pir.deadline, t);
+    delivery[status]++;
     const row = {pir, closed, shots, reports, latest, state, weight: weightOf(pir), counted: !!latest || closed,
+      status, delivery: label, corroborated, timeliness: status === 'delivered' ? 1 : 0,
       satisfied: state.satisfied ?? (state.state === 'STRONG' ? 1 : state.state === 'MODERATE' ? .5 : 0)};
     if (latest) {
-      const versions = reports.map(r => reviewReport(world, game, pir, r, shotsAt(game, r.t, pir.id).filter(s => delivered(s, r.t))));
       row.review = versions[0]; row.versions = versions;
-      const onTime = latest.action === 'WITHHOLD' ? latest.t <= pir.deadline : latest.delivery.status === 'delivered' && latest.delivery.at <= pir.deadline;
-      row.timeliness = onTime ? 1 : 0;
-      row.delivery = latest.action === 'WITHHOLD' ? 'Withheld' : latest.delivery.status !== 'delivered' ? 'Not delivered: channel down'
-        : latest.delivery.at > pir.deadline ? 'Delivered after the LTIOV' : 'Delivered on time';
     } else if (closed) {
-      row.review = {accuracy: 0, uncertainty: 0, sourcing: 0, distinction: 0, notes: ['No report was filed before the latest time of value.']};
-      row.timeliness = 0; row.delivery = 'No report';
+      row.review = {...noCredit, notes: ['No report was filed by the deadline.']};
     }
     rows.push(row);
   }
   const counted = rows.filter(r => r.counted), total = counted.reduce((s, r) => s + r.weight, 0) || 1;
   const mean = pick => counted.reduce((s, r) => s + r.weight * pick(r), 0) / total;
-  const all = shotsAt(game, t);
-  const rated = all.map(s => { const pir = sim.pirs.find(p => p.id === s.pir); return pir ? supportOf(pir, s) : {level: 'none'}; });
-  // A radar exposure on which a subject under way was truly fixed did the work it was sent for, whatever it
-  // could identify: finding the group is what a wide-area radar is matched to.
-  const located = locatedShots(world, game.log.fixes, sim.pirs, t), found = all.map(s => isRadar(s.mode) && located.has(s.id));
-  const matched = (r, i) => levelRank(r.level) >= levelRank('identify') || found[i];
-  const matching = all.length ? rated.reduce((s, r, i) => s + (matched(r, i) ? 1 : r.level === 'detect' ? .5 : 0), 0) / all.length : 0;
-  const share = p => { const set = counted.filter(r => r.pir.priority === p); return set.length ? set.reduce((s, r) => s + r.satisfied, 0) / set.length : null; };
-  const p1 = share(1), p2 = share(2), inversion = p1 != null && p2 != null && p2 > p1 + .01;
-  const corroborated = counted.filter(r => r.latest && r.latest.action !== 'WITHHOLD');
-  const multi = corroborated.length ? corroborated.filter(r => new Set(r.shots.map(s => s.asset)).size >= 2).length / corroborated.length : 0;
+  const matching = matchingAt(world, game, sim, t);
+  const p1 = counted.filter(r => r.pir.priority === 1);
+  const coverage = p1.length ? p1.reduce((sum, r) => sum + r.satisfied, 0) / p1.length : 0;
+  const answers = counted.filter(r => r.latest && r.status !== 'withheld');
+  const corroborated = answers.filter(r => r.corroborated).length;
+  const multi = answers.length ? corroborated / answers.length : 0;
   const aircraft = world.assets.filter(isAircraft).map(a => aircraftAt(sim, a.id, t));
   const lost = aircraft.filter(a => a.lost).length, damaged = aircraft.filter(a => !a.lost && (a.damaged || a.phase === 'repair')).length;
+  const engaged = matching.captures.taken > 0 && aircraft.length > 0;
+  const count = predicate => counted.filter(predicate).length;
+  const full = key => `${count(r => r.review[key] === 1)} of ${counted.length} PIR${counted.length === 1 ? '' : 's'}`;
+  const arrival = [`${delivery.delivered} delivered on time`];
+  for (const [key, name] of [['late', 'late'], ['transit', 'in transit'], ['failed', 'failed'], ['withheld', 'withheld'], ['missing', 'missing']]) {
+    if (delivery[key]) arrival.push(`${delivery[key]} ${name}`);
+  }
   const values = {
-    accuracy: [mean(r => r.review.accuracy), `${counted.filter(r => r.review.accuracy >= .85).length} of ${counted.length} requirements read as the imagery supported`],
-    uncertainty: [mean(r => r.review.uncertainty), 'Certainty and action against the strength of the cited imagery'],
-    sourcing: [mean(r => r.review.sourcing), 'Cited imagery that bears on the question'],
-    distinction: [mean(r => r.review.distinction), 'Limitations stated against limitations that applied'],
-    timeliness: [mean(r => r.timeliness), `${counted.filter(r => r.timeliness).length} of ${counted.length} answered before the LTIOV`],
-    satisfaction: [mean(r => r.satisfied), `${counted.filter(r => r.satisfied === 1).length} of ${counted.length} requirements held imagery sharp enough to answer`],
-    matching: [matching, all.length ? `${rated.filter(r => levelRank(r.level) >= levelRank('identify')).length} of ${all.length} exposures identified the activity` +
-      (found.some(Boolean) ? `; ${found.filter((f, i) => f && levelRank(rated[i].level) < levelRank('identify')).length} radar exposures fixed a subject under way` : '') : 'No imagery taken'],
-    strategy: [counted.length ? .5 * (inversion ? 0 : 1) + .5 * multi : 0, (inversion ? 'A priority two requirement was served better than priority one. ' : 'Priority one served first. ') +
-      `${Math.round(multi * 100)}% of answers had a second source`],
-    preservation: [all.length || lost || damaged ? Math.max(0, 1 - (lost + .5 * damaged) / aircraft.length) : 0, `${lost} lost, ${damaged} mission-killed of ${aircraft.length} aircraft`],
+    accuracy: [mean(r => r.review.accuracy), `${full('accuracy')} with fully supported readings and worksheets`,
+      'Check each worksheet against the image before citing it. If the subject is unclear, report only what you can see.'],
+    uncertainty: [mean(r => r.review.uncertainty), `${full('uncertainty')} with confidence and action matched to evidence`,
+      'Use Possible for detection alone. Withhold if the imagery cannot support a judgment.'],
+    sourcing: [mean(r => r.review.sourcing), `${full('sourcing')} with relevant citations including the best evidence`,
+      'Cite the clearest image available at filing. Remove any image that shows none of the activity.'],
+    distinction: [mean(r => r.review.distinction), `${full('distinction')} with all applicable limitations and no extras`,
+      'Check the cited images for gaps and include any outstanding orders at filing.'],
+    timeliness: [mean(r => r.timeliness), arrival.join(' · '),
+      delivery.failed ? 'Check channel availability and resend failed reports before the deadline.' :
+        'Compare channel delay with the deadline. Request an extension if delivery will be late.'],
+    satisfaction: [mean(r => r.satisfied), `${count(r => r.satisfied === 1)} of ${counted.length} PIR${counted.length === 1 ? '' : 's'} fully covered · ${count(r => r.satisfied === .5)} partial`,
+      'Check the resolution needed for each PIR and allow time for commercial imagery to arrive.'],
+    matching: [matching.rate, matching.detail,
+      'Check light, cloud and angle before capture. Mark valid radar fixes on moving contacts.'],
+    strategy: [.5 * coverage + .5 * multi, `${Math.round(coverage * 100)}% priority-one coverage · ${corroborated} of ${answers.length} report${answers.length === 1 ? '' : 's'} corroborated`,
+      coverage < 1 ? 'Secure usable imagery for priority-one PIRs first. Cite a second collector where possible.' :
+        'Cite usable imagery from two different collectors in the report before the deadline.'],
+    preservation: [engaged ? Math.max(0, 1 - (lost + .5 * damaged) / aircraft.length) : 0,
+      `${aircraft.length} aircraft · ${lost} lost · ${damaged} disabled` + (engaged ? '' : ' · no collection'),
+      'Check threat zones before tasking and withdraw at the warning if another sensor can cover the PIR.'],
   };
-  const components = FRAMEWORK.map(c => ({...c, rate: values[c.key][0], points: Math.round(values[c.key][0] * c.weight * 10) / 10, detail: values[c.key][1]}));
+  const components = FRAMEWORK.map(c => {
+    const [rate, detail, tip] = values[c.key];
+    return {...c, rate, points: Math.round(rate * c.weight * 10) / 10, detail, tip};
+  });
   const sum = group => Math.round(components.filter(c => !group || c.group === group).reduce((s, c) => s + c.points, 0) * 10) / 10;
   const score = Math.round(sum());
   return {score, band: score >= 85 ? 'Highly defensible' : score >= 70 ? 'Defensible' : score >= 50 ? 'Partly defensible' : 'Needs work',
-    tradecraft: sum('Analytic tradecraft'), collection: sum('Collection management'), components, requirements: rows,
+    tradecraft: sum('Analytic tradecraft'), collection: sum('Collection management'), components, requirements: rows, delivery, captures: matching.captures,
     pending: issued.length - counted.length, aircraft: {lost, damaged, total: aircraft.length}};
 }
 

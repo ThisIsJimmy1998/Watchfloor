@@ -89,6 +89,159 @@
   var hhmm = (t) => dtg(t).slice(3);
   var pct = (p) => Math.round(p * 100) + "%";
 
+  // src/white-cases.js
+  var pending = /* @__PURE__ */ new WeakMap();
+  var receipts = /* @__PURE__ */ new WeakMap();
+  function whiteCases(sim) {
+    return (pending.get(sim) || []).slice().sort((a, b) => a.t - b.t);
+  }
+  var extensionId = (pir, t) => `extension-${pir}-${t}`;
+  function whiteExtension(sim, pir, t) {
+    return receipts.get(sim)?.get(extensionId(pir, t)) || null;
+  }
+  function resolve(sim, log, ticket2, basis, fallback) {
+    const prior = log.agents?.find((r) => r.role === "white" && r.t === ticket2.t && r.event === ticket2.id);
+    if (!prior && ticket2.options.length > 1) {
+      if (!pending.has(sim)) pending.set(sim, []);
+      pending.get(sim).push({ ...ticket2, fallback });
+    }
+    const chosen = prior && ["model", "scripted"].includes(prior.source) && ticket2.options.find((o) => o.id === prior.ruling);
+    const option = chosen || ticket2.options.find((o) => o.id === fallback.ruling);
+    const reason = chosen && typeof prior.message === "string" && !/[<>\x00-\x1f\x7f]/.test(prior.message) ? prior.message.trim().slice(0, 180) : "";
+    return {
+      option,
+      ruling: option.id,
+      label: option.label,
+      source: chosen ? prior.source : "scripted",
+      caseId: ticket2.id,
+      reason: reason || (chosen ? basis : fallback.message),
+      basis
+    };
+  }
+  function localExtension(facts, due, delivery, full, half) {
+    const limited = half < full ? "partial" : "grant";
+    if (delivery > due && delivery <= full)
+      return { ruling: delivery > half ? "grant" : limited, message: "The next delivery is after the current deadline and can still reach the watch." };
+    if (facts.aircraftAssigned && facts.restrictions.length)
+      return { ruling: "grant", message: "A collector is committed while service restrictions are in effect." };
+    if (facts.aircraftAssigned)
+      return { ruling: limited, message: "An assigned aircraft has time to return imagery for this report." };
+    if (facts.priorReports)
+      return { ruling: "deny", message: "The watch already has a filing and no additional collection will arrive during the extension." };
+    if (facts.available || delivery <= due)
+      return { ruling: limited, message: "Allow processing time for imagery available by the original deadline." };
+    if (facts.restrictions.length && facts.priority === 1)
+      return { ruling: limited, message: "A priority one requirement is still open during a service disruption." };
+    return { ruling: "deny", message: "No aircraft is assigned and no imagery is available or expected within the extension." };
+  }
+  function conditions(sim, log, t, air) {
+    const reported = new Set((log.reports || []).filter((r) => r.t < t && r.action !== "ESCALATE").map((r) => r.pir));
+    const open2 = sim.pirs.filter((p) => !p.of && p.issued <= t && p.deadline > t && !reported.has(p.id));
+    return {
+      issuedOpen: open2.map((p) => ({ pir: p.id, priority: p.priority, due: dtg(p.deadline) })),
+      aircraftReady: [...air.values()].filter((a) => a.phase === "parked" && a.readyAt <= t).length,
+      restrictions: sim.effects.filter((e) => e.from <= t && t < e.until && ["satDown", "comms", "baseClosed", "nmc", "closeDenied", "ped"].includes(e.kind)).map((e) => ({ kind: e.kind, until: dtg(e.until) }))
+    };
+  }
+  function ruleExtension(world2, sim, log, t, pir, air) {
+    const targets = new Set(sim.pirs.filter((p) => p.id === pir.id || p.of === pir.id).map((p) => p.id));
+    const shots = (log.shots || []).filter((s) => s.t <= t && targets.has(s.pir) && !s.bumped);
+    const available = shots.filter((s) => s.availableAt <= t).length;
+    const expected = shots.filter((s) => s.availableAt > t).map((s) => s.availableAt);
+    const facts = {
+      ...conditions(sim, log, t, air),
+      pir: pir.id,
+      priority: pir.priority,
+      deadline: dtg(pir.deadline),
+      available,
+      pending: expected.length,
+      nextDelivery: expected.length ? dtg(Math.min(...expected)) : null,
+      aircraftAssigned: [...air.values()].filter((a) => targets.has(a.pir?.id) && ["queued", "transit", "station", "holding", "hold"].includes(a.phase)).length,
+      priorReports: (log.reports || []).filter((r) => r.pir === pir.id && r.t < t && r.action !== "ESCALATE").length,
+      standard: "Weigh priority, collection effort, service disruptions and whether more time can secure a useful report. Never award time beyond the watch."
+    };
+    const basis = `Priority ${pir.priority} · imagery available ${available} · awaiting delivery ${expected.length} · aircraft assigned ${facts.aircraftAssigned}`;
+    const extra = world2.meta.extension_hours * 3600;
+    const full = Math.min(world2.duration, pir.deadline + extra);
+    const half = pir.deadline + extra / 2;
+    const options = [{ id: "grant", label: "Extension granted", deadline: full }];
+    if (half < full) options.push({ id: "partial", label: "Partial extension granted", deadline: half });
+    options.push({ id: "deny", label: "Extension denied", deadline: pir.deadline });
+    for (const o of options) o.label += " · LTIOV " + dtg(o.deadline);
+    const id = extensionId(pir.id, t);
+    const fallback = localExtension(facts, pir.deadline, Math.min(...expected), full, half);
+    const decision = resolve(sim, log, { id, t, kind: "extension", title: pir.id + " extension request", facts, options }, basis, fallback);
+    const { ruling, label, reason, source: source2 } = decision;
+    if (!receipts.has(sim)) receipts.set(sim, /* @__PURE__ */ new Map());
+    receipts.get(sim).set(id, { ruling, label, reason, source: source2, deadline: decision.option.deadline });
+    return decision;
+  }
+  function localInject(ev, facts, options, deferUntil) {
+    const eff = ev.effect;
+    const disruption = eff.asset_down || eff.base_closed || eff.comms_down || eff.close_denied || eff.latency && !eff.latency.vendor_pick;
+    if (deferUntil && disruption) {
+      if (facts.restrictions.length >= 2)
+        return { ruling: "defer", message: "Multiple restrictions are active. Delay this disruption to limit their overlap." };
+      if ((eff.base_closed || eff.asset_down?.kind === "air") && facts.aircraftReady <= 1)
+        return { ruling: "defer", message: "There is no spare aircraft ready to absorb another disruption." };
+      if (eff.asset_down?.kind === "sat" && facts.restrictions.some((e) => e.kind === "satDown"))
+        return { ruling: "defer", message: "Another satellite is unavailable. Stagger the loss of coverage." };
+    }
+    const pick2 = (cost) => options.reduce((best, o) => cost(o) < cost(best) ? o : best);
+    if (eff.base_closed)
+      return { ruling: pick2((o) => o.ready).id, message: "Use the eligible airfield with the fewest ready aircraft affected." };
+    if (eff.asset_down?.kind === "air")
+      return { ruling: pick2((o) => -o.ready).id, message: "Apply the ground abort where the most aircraft are ready." };
+    if (eff.partner_report || "deadline_shift" in eff) {
+      const chosen = eff.partner_report ? pick2((o) => o.priority) : pick2((o) => -o.due);
+      return { ruling: chosen.id, message: eff.partner_report ? "Assign the partner report to the highest priority eligible requirement." : "Advance the brief with the most time remaining to collect." };
+    }
+    return { ruling: options[0].id, message: disruption ? "The scheduled disruption can proceed within the current coverage limits." : "Apply support now so the watch can use it before reporting." };
+  }
+  function ruleInject(world2, sim, log, t, ev, air, candidates3, eligible, deferUntil) {
+    const facts = {
+      ...conditions(sim, log, t, air),
+      category: ev.kind,
+      durationMinutes: ev.duration / 60,
+      standard: "Apply exercise conditions impartially. Avoid stacking disruptions that remove all viable ways to respond. Defer only if current conditions warrant it."
+    };
+    if (ev.shift) facts.advanceDeadlineMinutes = ev.shift / 60;
+    if (ev.delay) facts.deliveryDelayMinutes = ev.delay / 60;
+    if (ev.effect.comms_down) facts.channel = ev.effect.comms_down;
+    const options = [];
+    candidates3.forEach((target, i) => {
+      if (!eligible(target)) return;
+      const label = world2.bases[target]?.name || world2.sectors[target]?.name || world2.satellites.find((s) => s.id === target)?.name || air.get(target)?.asset.name || target;
+      const option = { id: "apply" + (i + 1), label: target ? "Apply to " + label : "Apply now", target };
+      if (ev.effect.base_closed || ev.effect.asset_down?.kind === "air") {
+        const home = air.get(target)?.asset.home.id || target;
+        option.ready = [...air.values()].filter((a) => a.asset.home.id === home && a.phase === "parked" && a.readyAt <= t).length;
+        option.label += " · " + option.ready + " aircraft ready at base";
+      }
+      if (ev.effect.partner_report || "deadline_shift" in ev.effect) {
+        const pir = sim.pirs.find((p) => p.id === target);
+        option.priority = pir.priority;
+        option.due = pir.deadline;
+        option.label += " · Priority " + pir.priority + " · LTIOV " + dtg(pir.deadline);
+      }
+      options.push(option);
+    });
+    if (!options.length) return null;
+    const fallback = localInject(ev, facts, options, deferUntil);
+    if (deferUntil) options.push({ id: "defer", label: "Defer once until " + dtg(deferUntil), deferUntil });
+    const basis = `${facts.issuedOpen.length} open requirements · ${facts.aircraftReady} aircraft ready · ${facts.restrictions.length} active restrictions`;
+    return resolve(sim, log, { id: `inject-${ev.id || ev.key}-${t}`, t, kind: "inject", title: ev.title, facts, options }, basis, fallback);
+  }
+  function rulingFields(decision) {
+    const { source: source2, caseId, ruling, reason, basis } = decision;
+    return { agent: source2, caseId, ruling, reason, basis };
+  }
+  function rulingText(decision) {
+    const source2 = decision.source === "model" ? "White Cell · model" : "White Cell · local";
+    const reason = decision.reason !== decision.basis ? decision.reason + "\n" : "";
+    return "\n" + source2 + " · " + reason + decision.basis;
+  }
+
   // src/threat.js
   var ORBIT_RADIUS_KM = 35;
   var EDGE_LOSS = 0.6;
@@ -297,13 +450,28 @@
     const s = Math.floor(t), r = (s % 86400 + 86400) % 86400;
     return "D" + (1 + Math.floor(s / 86400)) + " " + String(Math.floor(r / 3600)).padStart(2, "0") + String(Math.floor(r / 60) % 60).padStart(2, "0") + "Z";
   }
+  var diversions = /* @__PURE__ */ new WeakMap();
+  var rejoinsAt = (track) => diversions.get(track)?.until ?? -Infinity;
+  function divertTrack(previous, start2, turn5, end) {
+    const track = [...previous.filter((p) => p.t < start2.t), start2, turn5, ...previous.filter((p) => p.t >= end.t)];
+    diversions.set(track, { previous, from: start2.t, until: end.t });
+    return track;
+  }
+  function trackAt(track, t) {
+    let change;
+    while ((change = diversions.get(track)) && t < change.from) track = change.previous;
+    return track;
+  }
+  var positionAt2 = (track, t) => positionAt(trackAt(track, t), t);
   function trackState(track, t) {
+    track = trackAt(track, t);
     let i = 0;
     for (let k = 0; k < track.length - 1; k++) if (track[k].t <= t) i = k;
     const a = track[i], b = track[i + 1], d = km(a, b), at = positionAt(track, t);
     return { lat: at.lat, lon: at.lon, course: d > 1e-6 ? bearing(a, b) : 0, kn: d / ((b.t - a.t) / 3600) / KNOT_KMH };
   }
   function headingAt(track, t) {
+    track = trackAt(track, t + 60);
     let i = 0;
     for (let k = 0; k < track.length - 1; k++) if (track[k].t <= t) i = k;
     const leg = (k) => {
@@ -408,7 +576,7 @@
     const out = /* @__PURE__ */ new Set();
     for (const f of fixesAt(fixes || [], asOf)) {
       const pir = pirs.find((p) => p.id === f.pir);
-      if (pir && isMoving(world2, pir) && afloat(world2, pir, f.at) && km(f, positionAt(pir.track, f.at)) <= FIX_TRUE_KM) out.add(f.shot);
+      if (pir && isMoving(world2, pir) && afloat(world2, pir, f.at) && km(f, positionAt2(pir.track, f.at)) <= FIX_TRUE_KM) out.add(f.shot);
     }
     return out;
   }
@@ -435,12 +603,12 @@
     if (!afloat(world2, pir, shot.t)) return { course: null, kn: null, made: [], image: { course: false, speed: false }, accept: { course: [], speed: [] } };
     const now = trackState(pir.track, shot.t);
     const image = !!support && !support.deceived && RANK[support.level] >= RANK.identify;
-    const sound = fixesAt(fixes.filter((f) => f.pir === pir.id), asOf).filter((f) => km(f, positionAt(pir.track, f.at)) <= FIX_TRUE_KM), made = [];
+    const sound = fixesAt(fixes.filter((f) => f.pir === pir.id), asOf).filter((f) => km(f, positionAt2(pir.track, f.at)) <= FIX_TRUE_KM), made = [];
     for (let i = 0; i < sound.length; i++) for (let j = i + 1; j < sound.length; j++) {
       const a = sound[i], b = sound[j], gap = b.at - a.at;
       if (gap < MIN_BASELINE || gap > MAX_BASELINE || shot.t < a.at - FIX_NEAR || shot.t > b.at + FIX_NEAR) continue;
       made.push({
-        ...madeGood({ ...positionAt(pir.track, a.at), at: a.at }, { ...positionAt(pir.track, b.at), at: b.at }),
+        ...madeGood({ ...positionAt2(pir.track, a.at), at: a.at }, { ...positionAt2(pir.track, b.at), at: b.at }),
         fixes: [a.id, b.id],
         off: Math.max(0, a.at - shot.t, shot.t - b.at) + gap / 1e6
       });
@@ -508,11 +676,11 @@
       points,
       legs,
       reports: pir.reports.filter((r) => r.received <= t).map((r) => {
-        const truth = positionAt(pir.track, r.t), made = madeGood({ ...positionAt(pir.track, r.t - REPORT_SPAN), at: r.t - REPORT_SPAN }, { ...truth, at: r.t });
+        const truth = positionAt2(pir.track, r.t), made = madeGood({ ...positionAt2(pir.track, r.t - REPORT_SPAN), at: r.t - REPORT_SPAN }, { ...truth, at: r.t });
         return { ...r, missKm: km(r, truth), trueCourse: made.course, trueKn: made.kn, truth: { lat: truth.lat, lon: truth.lon } };
       }),
       fixes: fixesAt(fixes.filter((f) => f.pir === pir.id), t).map((f) => {
-        const truth = positionAt(pir.track, f.at), missKm = km(f, truth);
+        const truth = positionAt2(pir.track, f.at), missKm = km(f, truth);
         return { ...f, missKm, sound: missKm <= FIX_TRUE_KM, truth: { lat: truth.lat, lon: truth.lon } };
       }),
       marks: fixes.filter((f) => f.pir === pir.id && f.t <= t).length,
@@ -792,15 +960,15 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
     const sensor = sensorFor(asset, mode);
     if (!sensor) return { x: 0, z: 0 };
     const radar2 = isRadar(mode);
-    const allowed = (fraction) => {
+    const allowed2 = (fraction) => {
       const a = lookAngles(toGeo(cue, pan.x * fraction, pan.z * fraction), from2);
       return !belowHorizon(a) && !outOfRange(sensor, a) && !(radar2 && tooSteep(sensor, a));
     };
-    if (allowed(1)) return pan;
+    if (allowed2(1)) return pan;
     let lo = 0, hi = 1;
     for (let i = 0; i < 18; i++) {
       const mid2 = (lo + hi) / 2;
-      if (allowed(mid2)) lo = mid2;
+      if (allowed2(mid2)) lo = mid2;
       else hi = mid2;
     }
     return { x: pan.x * lo, z: pan.z * lo };
@@ -960,12 +1128,30 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
   function placeOf(f, p) {
     return destination(f.centre, Math.atan2(p.e, p.n) * DEG, Math.hypot(p.e, p.n));
   }
+  function transferAt(f, t) {
+    const entry = placeOf(f, trace(f, f.from));
+    return toward(f.transfer, entry, km(f.transfer, entry) * (t - f.start) / (f.from - f.start));
+  }
   function scoutPosition(f, t) {
     if (t < f.start || t >= f.end) return null;
-    return { ...placeOf(f, trace(f, t)), alt: f.alt };
+    return { ...f.transfer && t < f.from ? transferAt(f, t) : placeOf(f, trace(f, t)), alt: f.alt };
   }
   function scoutAt(f, t) {
     if (t < f.start || t >= f.end) return null;
+    if (f.transfer && t < f.from) {
+      const place3 = transferAt(f, t);
+      return {
+        ...place3,
+        id: f.id,
+        side: "red",
+        role: "patrol",
+        type: f.type,
+        alt: f.alt,
+        bank: 0,
+        heading: bearing(place3, placeOf(f, trace(f, f.from))),
+        phase: "inbound"
+      };
+    }
     const p = trace(f, t), a = trace(f, t - 0.25), b = trace(f, t + 0.25);
     const place2 = placeOf(f, p);
     return {
@@ -1076,13 +1262,14 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
     });
     return true;
   }
-  function reviewPatrols(fleet, t, forecast) {
+  function reviewPatrols(fleet, t, forecast, plan2) {
     const moves = [];
     for (const ship of fleet) {
       const last = ship.changes.at(-1);
       if (ship.reserve || t < last.t + last.duration) continue;
       const p = forecast.find((o) => o.sector === ship.sector);
-      const suspicious = (p?.confidence || 0) >= 0.35;
+      const threshold = plan2 === "screen" || plan2 === "recon" ? 0.2 : plan2 === "deceive" ? 0.55 : 0.35;
+      const suspicious = (p?.confidence || 0) >= threshold;
       const radius2 = suspicious ? 11.25 : ship.radius;
       if (!redirect(ship, t, radius2, 3600, suspicious ? "investigate" : "patrol", p?.reports || [])) continue;
       moves.push({ id: ship.id, sector: ship.sector, reason: ship.changes.at(-1).reason });
@@ -1299,7 +1486,7 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
     const forecast = [...plots.values()].map((p) => ({ ...p, confidence: round2(p.confidence) })).filter((p) => p.confidence >= 0.06).sort((a, b) => b.confidence - a.confidence || b.last - a.last || a.sector.localeCompare(b.sector));
     return { forecast, fields: [...fields2.values()], plots: [...latest.values()].filter((r) => r.count) };
   }
-  function createRedWatch(world2, legacyPasses = false) {
+  function createRedWatch(world2, legacyPasses = false, command = null) {
     const { duration, seed, bases } = world2;
     const sectors = Object.values(world2.sectors), ids = sectors.map((s) => s.id).sort();
     const stations = stationsOf(world2);
@@ -1322,17 +1509,27 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
       if (!bases[base]) return;
       flights.push(scoutFlight(world2, id, base, from2, until, type, ordered));
     }
-    function scramble(system, t) {
-      fighters.push(patrolFlight(world2, system, t));
+    function scramble(system, t, reassignment) {
+      const flight = patrolFlight(world2, system, t);
+      if (reassignment?.relieves) {
+        const previous = fighters.find((f) => f.id === reassignment.relieves);
+        previous.end = t;
+        flight.start = t;
+        flight.transfer = reassignment.origin;
+      }
+      fighters.push(flight);
       return system.id;
     }
     function dispatch2(t) {
       if (t < nextFlight || !fields2.length) return;
       const type = (visit + (seed & 1)) % 2 ? "MALE" : "HALE";
+      const picture2 = command && assessPicture(reports, t);
       const option = (b) => {
         const seen = lastSeen.get(b) ?? -1;
         const away = flights.some((f) => f.base === b && t < f.end);
-        return (away ? -4 : 0) + (seen < 0 ? 2 : Math.min(1, (t - seen) / (6 * HOUR))) + (bases[b].hosts?.includes(type) ? 0.22 : 0) + 0.24 * roll(seed, "patrol:" + visit + ":" + b);
+        const field = picture2?.fields.find((f) => f.base === b);
+        const interest = command?.plan === "recon" && !field ? 1 : command?.plan === "screen" && field?.reach.some((id) => picture2.forecast.some((p) => p.sector === id)) ? 0.8 : command?.plan === "disrupt" && field?.count ? 0.6 : 0;
+        return interest + (away ? -4 : 0) + (seen < 0 ? 2 : Math.min(1, (t - seen) / (6 * HOUR))) + (bases[b].hosts?.includes(type) ? 0.22 : 0) + 0.24 * roll(seed, "patrol:" + visit + ":" + b);
       };
       const base = fields2.slice().sort((a, b) => option(b) - option(a))[0];
       const from2 = visit === 0 ? 0 : t + 1200;
@@ -1412,12 +1609,13 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
         source: r.source,
         t_detected: r.t,
         count: r.count,
-        report: r.id
+        report: r.id,
+        ...command ? { repeated: reports.some((o) => o.sector === r.sector && o.source === r.source && o.count && o.noticed <= t && o.t < r.t && t - o.t < MEMORY) } : {}
       });
       for (const p of forecast) add("anticipated_activity", p);
       for (const ship of fleet) if (ship.reserve)
         add("own_picket", { sector: ship.sector, transit: picketTransit(ship, t) });
-      const patrols = reviewPatrols(fleet, t, forecast);
+      const patrols = reviewPatrols(fleet, t, forecast, command?.plan);
       reviews.push({ t, forecast, patrols, fields: fields3.map((r) => r.id), tracks: plots.map((r) => r.id) });
     }
     return { state, launch, scramble, scan, observe };
@@ -1531,7 +1729,7 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
     function add(type, target, provenance, score, why) {
       const mv = doctrine.moves[type];
       if (!mv || score <= 0) return;
-      const family = mv.family === "posture" ? st.posture : st[mv.family];
+      const family2 = mv.family === "posture" ? st.posture : st[mv.family];
       let repeat;
       if (now) {
         const ready = (tempo.measures?.[type]?.ready?.[1] ?? 0) * HOUR2;
@@ -1553,7 +1751,7 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
         type,
         target,
         provenance,
-        score: Math.round(score * family * repeat * judgment * temper.weight(LINE_OF[type]) * 1e3) / 1e3,
+        score: Math.round(score * family2 * repeat * judgment * temper.weight(LINE_OF[type]) * 1e3) / 1e3,
         principle: mv.principle,
         rationale: doctrine.principles[mv.principle].title.split(":")[0] + ": " + why
       });
@@ -1598,7 +1796,7 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
         const s = o.sector, w = wt(s, 1, 0.8, 0.6) * (1 + 0.2 * ((det[s] || 1) - 1)) * (o.source ? 0.42 + 0.74 * (likely[s] || 0) : 1);
         if (!o.source || own[s] && o.source === "radar") add("AIRBORNE_DENIAL", s, o.obs_id, 0.9 * w, `ISR aircraft have worked sector ${s}; close the airspace over it`);
         add("FIGHTER_CAP", s, o.obs_id, 0.75 * w, `his aircraft return to sector ${s}; have a patrol waiting`);
-        if (own[s] && (!o.source || o.source === "radar") && (det[s] || 0) >= 2) add("SAM_REDEPLOY", s, o.obs_id, 0.95 * w, `repeated ISR flights over sector ${s}; bring a second battery forward`);
+        if (own[s] && (!o.source || o.source === "radar") && ((det[s] || 0) >= 2 || snap.command && o.repeated)) add("SAM_REDEPLOY", s, o.obs_id, 0.95 * w, `repeated ISR flights over sector ${s}; bring a second battery forward`);
         const lens = o.camera ?? !o.source, both = lens && !!o.radar;
         if (own[s] && act[s] && lens) add(
           "DECEPTION",
@@ -1620,6 +1818,10 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
         );
       } else if (o.kind === "own_activity") {
         const s = o.sector;
+        if (snap.command && o.active) {
+          add("DECEPTION", s, o.obs_id, 0.83 * wt(s), "screen sensitive activity in sector " + s);
+          if (own[s]) add("FIGHTER_CAP", s, o.obs_id, 0.6 * wt(s), "maintain an air patrol over sector " + s);
+        }
         if (!own[s]) {
           const live = (o.active === false ? 0.45 : 1) * (main.has(s) ? 1 : 0.85);
           add("SURFACE_PICKET", s, o.obs_id, 0.8 * live, `the activity in sector ${s} has no air defence of its own; station a destroyer there`);
@@ -1657,7 +1859,7 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
     );
     return out;
   }
-  function decide(doctrine, snap) {
+  function decide(doctrine, snap, select) {
     const order2 = (a, b) => b.score - a.score || (a.type < b.type ? -1 : a.type > b.type ? 1 : 0) || (String(a.target) < String(b.target) ? -1 : String(a.target) > String(b.target) ? 1 : 0);
     const running = timed(snap) ? snap.observations.filter((o) => o.kind === "own_measure") : [];
     if (timed(snap) && running.length >= (snap.capacity ?? Infinity)) return [];
@@ -1683,12 +1885,491 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
     const served = new Set(running.map((r) => LINE_OF[r.action]));
     const fits = (c) => (kinds[c.type] || 0) < (LIMIT[c.type] ?? 2);
     const tops = Object.keys(doctrine.lines).filter((line) => !served.has(line)).map((line) => cands.find((c) => LINE_OF[c.type] === line && (!timed(snap) || fits(c)))).filter(Boolean);
-    for (const c of tops.sort(order2)) if (room()) take(c);
+    tops.sort(order2);
+    if (select && timed(snap) && snap.budget === 1 && room()) {
+      const seen = /* @__PURE__ */ new Set(), legal = [];
+      for (const c of [...tops, ...cands]) {
+        const key = c.type + "/" + c.target;
+        if (!fits(c) || seen.has(key)) continue;
+        seen.add(key);
+        legal.push(c);
+      }
+      const preferred = legal.length && select(legal);
+      if (preferred && legal.includes(preferred) && take(preferred)) return picked;
+    }
+    for (const c of tops) if (room()) take(c);
     for (const c of cands) {
       if (!room()) break;
       take(c);
     }
     return picked;
+  }
+
+  // src/maritime-routes.js
+  var groups2 = {
+    COMBATANTS: { name: "GROUP-TERN", radius: 300, variants: ["true", "different"] },
+    SAG: { name: "GROUP-KITE", radius: 42, variants: ["true"] },
+    SORTIE: { name: "GROUP-PETREL", radius: 260, variants: ["true", "different"] },
+    BARRIER: { name: "GROUP-GULL", radius: 3, variants: ["different"] }
+  };
+  function legFor(p, t) {
+    const ready = t + 120;
+    const minimum = p.key === "BARRIER" ? 450 : 1200;
+    for (let i = 0; i < p.track.length - 1; i++) {
+      const a = p.track[i], end = p.track[i + 1];
+      if (p.leaves != null && a.t <= p.leaves) continue;
+      const from2 = Math.max(ready, a.t);
+      if (from2 > ready + minimum || from2 >= p.deadline) return null;
+      if (end.t - from2 < minimum) continue;
+      const start2 = from2 === a.t ? a : positionAt(p.track, from2);
+      const distance2 = km(start2, end);
+      if (distance2 * 3600 / (end.t - from2) < STOPPED_KN * KNOT_KMH) return null;
+      return { start: start2, end, distance: distance2 };
+    }
+    return null;
+  }
+  function choices(world2, sim, t) {
+    const result = [];
+    for (const p of sim.pirs) {
+      const group = groups2[p.key];
+      if (!group?.variants.includes(p.variant) || !isMoving(world2, p) || !afloat(world2, p, t) || t < p.issued || t >= p.deadline || t < rejoinsAt(p.track)) continue;
+      const leg = legFor(p, t);
+      if (!leg) continue;
+      const { start: start2, end, distance: distance2 } = leg;
+      const at = (start2.t + end.t) / 2;
+      const middle = positionAt(p.track, at);
+      const offset = Math.min(6, 0.22 * distance2);
+      const reach = p.motion.top_kn * KNOT_KMH * (at - start2.t) / 3600;
+      for (const [side2, angle] of [["port", -90], ["starboard", 90]]) {
+        const turn5 = { t: at, ...destination(middle, bearing(middle, end) + angle, offset) };
+        if (km(p, turn5) > group.radius || turn5.lat < 5 || turn5.lat > 25 || turn5.lon < 105 || turn5.lon > 127 || km(start2, turn5) > reach || km(turn5, end) > reach) continue;
+        const move = {
+          type: "REROUTE",
+          target: group.name,
+          provenance: group.name + "-" + side2.toUpperCase(),
+          sector: p.sector,
+          label: "Divert to " + side2,
+          rationale: `Shift ${group.name} to ${side2} in sector ${p.sector} for ${Math.round((end.t - start2.t) / 60)} minutes to complicate reacquisition.`
+        };
+        result.push({ move, p, start: start2, turn: turn5, end });
+      }
+    }
+    return result;
+  }
+  var routeOptions = (world2, sim, t) => choices(world2, sim, t).map((c) => c.move);
+  function groupAt(sim, name, t) {
+    const p = sim.pirs.find((q) => q.track && groups2[q.key]?.name === name);
+    return p && trackState(p.track, t);
+  }
+  function revisedReport(r, previous, track, from2, until) {
+    if (r.kind === "reckoned" || r.t <= from2 || r.t >= until) return r;
+    const old = positionAt(previous, r.t);
+    const at = destination(positionAt(track, r.t), bearing(old, r), km(old, r));
+    return { ...r, lat: +at.lat.toFixed(4), lon: +at.lon.toFixed(4) };
+  }
+  function reroute(world2, sim, t, order2) {
+    if (order2?.type !== "REROUTE") return null;
+    const choice = choices(world2, sim, t).find(({ move: move2 }) => move2.target === order2.target && move2.provenance === order2.provenance);
+    if (!choice) return null;
+    const { move, p, start: start2, turn: turn5, end } = choice;
+    const parent = p.of && sim.pirs.find((q) => q.id === p.of);
+    if (world2.pirs.includes(parent || p) || p.of && !parent?.parts?.moving) return null;
+    const previous = p.track;
+    p.track = divertTrack(previous, start2, turn5, end);
+    p.reports = p.reports.map((r) => revisedReport(r, previous, p.track, start2.t, end.t));
+    p.aim?.forget();
+    if (parent) {
+      p.parts = parent.parts = { ...parent.parts, moving: { ...parent.parts.moving, track: p.track, reports: p.reports } };
+    }
+    const offset = km(turn5, positionAt(previous, turn5.t));
+    return {
+      label: move.label,
+      from: start2.t,
+      until: end.t,
+      effect: `Changed course at ${dtg(start2.t)}, moved ${offset.toFixed(1)} km off the original line and rejoined at ${dtg(end.t)}.`
+    };
+  }
+
+  // src/red-command.js
+  var PLAN_KEYS = ["screen", "recon", "disrupt", "deceive", "maneuver", "balanced"];
+  var emphasis = {
+    screen: ["FIGHTER_CAP", "SAM_REDEPLOY", "AIRBORNE_DENIAL", "SURFACE_PICKET"],
+    recon: ["UAS_RECON", "SURFACE_PICKET"],
+    disrupt: ["COMMS_DISRUPTION", "DOWNLINK_DEGRADATION", "SAT_INTERRUPTION"],
+    deceive: ["DECEPTION"],
+    maneuver: ["REROUTE", "FIGHTER_CAP"],
+    balanced: []
+  };
+  function family(move) {
+    return { UAS_MALE: "UAS_RECON", UAS_HALE: "UAS_RECON", FIGHTER_RETASK: "FIGHTER_CAP", DECOY: "DECEPTION" }[move.type] ?? move.type;
+  }
+  function pairAllowed(a, b) {
+    return !!a && !!b && a.type !== "HOLD" && b.type !== "HOLD" && a.target !== b.target && family(a) !== family(b);
+  }
+  function createRedCommand(seed) {
+    const picture2 = /* @__PURE__ */ new Map(), changes = /* @__PURE__ */ new Map();
+    let last = -Infinity, heard = 0, queued = 0;
+    const waiting = [];
+    const command = {
+      seed,
+      linkChanged: false,
+      plan: PLAN_KEYS[Math.floor(roll(seed, "command:plan") * PLAN_KEYS.length)],
+      // Only delivered reports can wake the commander. Same-count refreshes
+      // and the initial flight line inventory are not changes in activity.
+      next(t, reports, signals, scheduled) {
+        while (queued < reports.length) waiting.push(reports[queued++]);
+        for (let i = 0; i < waiting.length; ) {
+          const r = waiting[i];
+          if (r.noticed > t) {
+            i++;
+            continue;
+          }
+          waiting.splice(i, 1);
+          const key = r.base || r.source + "/" + r.sector, prev = picture2.get(key);
+          if (prev && prev.t > r.t) continue;
+          picture2.set(key, r);
+          if (prev?.count === r.count || !prev && (r.base || !r.count)) continue;
+          const where = r.base ? "on ground at " + r.base : "in sector " + r.sector;
+          changes.set(key, { t, text: r.source + " reported " + r.count + " aircraft " + where });
+        }
+        while (heard < signals.length && signals[heard].t <= t) {
+          const { channel } = signals[heard++];
+          changes.set("link/" + channel, { t, text: "Transmission on " + channel });
+        }
+        for (const [k, v] of changes) if (t - v.t > 3600) changes.delete(k);
+        if (t - last < 720 || !changes.size && !scheduled) return;
+        last = t;
+        command.linkChanged = [...changes.keys()].some((k) => k.startsWith("link/"));
+        const trigger = [...changes.values()].map((v) => v.text).slice(-3).join(" · ") || "Scheduled review";
+        changes.clear();
+        return trigger;
+      }
+    };
+    return command;
+  }
+  function redirect2(world2, sim, t, active, move) {
+    const old = active.find((r) => r.action === "FIGHTER_CAP" && r.sortie && r.target !== move.target && t >= r.from + 900 && t + 1800 < r.until);
+    if (!old) return;
+    const f = sim.redWatch.fighters.find((f2) => f2.id === old.sortie);
+    const origin = f && scoutPosition(f, t);
+    if (!origin) return;
+    const travel2 = Math.ceil((km(origin, world2.sectors[move.target]) + f.radius) / f.speed / 60) * 60;
+    if (t + travel2 + 900 > old.until) return;
+    return {
+      ...move,
+      type: "FIGHTER_RETASK",
+      label: "Redirect fighter patrol",
+      relieves: f.id,
+      travel: travel2,
+      origin,
+      rationale: "Shift the patrol from " + old.target + " to " + move.target + " until " + dtg(old.until) + ". " + move.rationale
+    };
+  }
+  function commandOrders(command, world2, sim, log, snapshot, trigger, select) {
+    const { t, observations: obs } = snapshot;
+    const active = obs.filter((o) => o.kind === "own_measure");
+    const free = snapshot.capacity - active.length;
+    const detections = obs.filter((o) => o.kind === "aircraft_detection");
+    const urgent = trigger !== "Scheduled review";
+    const basis = new Map(obs.map((o) => [o.obs_id, o]));
+    const canCover = new Set(world2.pirs.filter((p) => p.deceivable && p.issued <= t && p.deadline > t + snapshot.tempo.measures.DECEPTION.ready[1] * 3600).map((p) => p.sector));
+    const ranked = /* @__PURE__ */ new Map();
+    function offer(m) {
+      const kind = family(m), area = m.sector || basis.get(m.provenance)?.sector || m.target;
+      const sighted = detections.some((r) => r.sector === area);
+      const seenLink = kind === "COMMS_DISRUPTION" && basis.get(m.provenance)?.kind === "comms_observed";
+      const weight = (emphasis[command.plan].includes(kind) ? 1.8 : 1) * (sighted || seenLink ? 1.65 : 1);
+      const id = [m.type, m.target, m.type === "REROUTE" ? m.provenance : ""].join("/");
+      const score = m.score * weight * (0.84 + 0.32 * roll(command.seed, "order:" + t + ":" + id));
+      if (ranked.has(id) && ranked.get(id).score >= score) return;
+      const line = Object.keys(world2.doctrine.lines).find((k) => world2.doctrine.lines[k].moves.includes(kind)) || "protect";
+      ranked.set(id, { ...m, line, score: Math.round(score * 1e3) / 1e3 });
+    }
+    for (const m of candidates(world2.doctrine, snapshot)) {
+      const type = m.type;
+      const kit = { FIGHTER_CAP: "CAP", SAM_REDEPLOY: "SAM_MOVE", SURFACE_PICKET: "PICKET" }[type];
+      if (kit && !world2.event_systems[kit]) continue;
+      if (type === "SURFACE_PICKET" && !obs.some((o) => o.kind === "own_picket" && o.sector === m.target)) continue;
+      if (active.some((a) => a.target === m.target && (a.action === type || a.state === "preparing"))) continue;
+      if (type === "FIGHTER_CAP" && (urgent || detections.some((d) => d.sector === m.target))) {
+        const change = redirect2(world2, sim, t, active, m);
+        if (change) offer(change);
+      }
+      const limit = type === "SAT_INTERRUPTION" || type === "COMMS_DISRUPTION" ? 1 : 2;
+      if (free < 1 || active.filter((a) => a.action === type).length >= limit) continue;
+      if (type === "UAS_RECON") {
+        for (const scout of ["MALE", "HALE"]) {
+          if (!active.some((a) => a.scoutType === scout))
+            offer({
+              ...m,
+              type: "UAS_" + scout,
+              label: scout + " reconnaissance",
+              scout,
+              rationale: scout + (scout === "MALE" ? " close orbit. " : " wide orbit. ") + m.rationale
+            });
+        }
+      } else if (type === "DECEPTION") {
+        if (canCover.has(m.target)) offer({
+          ...m,
+          type: "DECOY",
+          label: "Decoys and camouflage",
+          rationale: "Stage misleading visual signatures in " + m.target + ". Radar can still distinguish them. " + m.rationale
+        });
+      } else if (type === "SAT_INTERRUPTION") {
+        const label = basis.get(m.provenance).sensor === "EO" ? "Laser dazzle" : "Radar jamming";
+        offer({ ...m, label, rationale: label + ". " + m.rationale });
+      } else offer(m);
+    }
+    if (free > 0 && active.filter((r) => r.action === "REROUTE").length < 2) {
+      for (const m of routeOptions(world2, sim, t)) {
+        if (!active.some((a) => a.target === m.target)) offer({ ...m, score: 0.84 });
+      }
+    }
+    const legal = [...ranked.values()].sort((a, b) => b.score - a.score);
+    if (!legal.length && !urgent) return [];
+    const budget = Math.max(1, Math.min(2, free));
+    const recent = sim.red.slice(-3).flatMap((r) => r.moves.map((m) => ({ type: m.type, target: m.target, t: r.t })));
+    const context = {
+      trigger,
+      plan: command.plan,
+      budget,
+      recent,
+      active: active.map((r) => ({ type: r.scoutType ? "UAS_" + r.scoutType : r.action, target: r.target, until: r.until })),
+      observations: obs.filter((r) => r.kind === "anticipated_activity").slice(0, 4).map((o) => o.sources.join("/") + " · sector " + o.sector + " · " + Math.round(o.confidence * 100) + "%")
+    };
+    const hold = {
+      type: "HOLD",
+      target: "RESERVE",
+      provenance: "COMMAND",
+      score: 0,
+      label: "Hold in reserve",
+      rationale: "Maintain active assignments and wait for a change in the picture."
+    };
+    const supplied = select([...legal, hold], context);
+    const orders = Array.isArray(supplied) ? supplied : supplied ? [supplied] : [];
+    if (orders.length && orders.length <= budget && orders.every((m) => m === hold || legal.includes(m)) && (orders.length === 1 || pairAllowed(...orders))) {
+      const plan2 = log.agents?.find((r) => r.role === "red" && r.t === t)?.plan;
+      if (PLAN_KEYS.includes(plan2)) command.plan = plan2;
+      return orders;
+    }
+    if (!legal.length) return [hold];
+    if (urgent) {
+      if (command.linkChanged) command.plan = "disrupt";
+      else if (detections.length) command.plan = roll(command.seed, "contact:" + t) < 0.65 ? "screen" : "maneuver";
+      else command.plan = "recon";
+    } else if (free === 1 && !detections.length && roll(command.seed, "reserve:" + t) < 0.48) return [hold];
+    const response = urgent && legal.find((m) => command.linkChanged ? m.type === "COMMS_DISRUPTION" : detections.some((d) => d.sector === (m.sector ?? m.target)) && emphasis[command.plan].includes(family(m)));
+    const top = response || legal[0], support = budget > 1 && urgent && legal.find((m) => pairAllowed(top, m));
+    return support ? [top, support] : [top];
+  }
+
+  // src/agent-cells.js
+  var menus = /* @__PURE__ */ new WeakMap();
+  var sameMove = (move, row) => move.type === row.type && move.target === row.target && move.provenance === row.provenance;
+  function allowed(moves, budget) {
+    return moves.length > 0 && moves.length <= Math.min(2, budget) && moves.every(Boolean) && (moves.length === 1 || pairAllowed(...moves));
+  }
+  function redSelection(sim, log, t, legal, context) {
+    const prior = log.agents?.find((row) => row.role === "red" && row.t === t);
+    if (prior) {
+      if (prior.source !== "model") return;
+      if (log.command !== 1) return legal.find((m) => sameMove(m, prior));
+      if (!context || !PLAN_KEYS.includes(prior.plan) || !Array.isArray(prior.orders)) return;
+      const moves = prior.orders.map((o) => o && legal.find((m) => sameMove(m, o)));
+      return allowed(moves, context.budget) ? moves : void 0;
+    }
+    if (log.command === 1 && legal.every((move) => move.type === "HOLD")) return;
+    if (!menus.has(sim)) menus.set(sim, /* @__PURE__ */ new Map());
+    menus.get(sim).set(t, { options: legal, context });
+  }
+  var whiteKinds = /* @__PURE__ */ new Set(["pir_issued", "white_event", "aircraft_lost", "aircraft_damaged", "turned_away"]);
+  var announce = (e) => e.t === 0 ? e.kind === "inject" : whiteKinds.has(e.kind);
+  function plainMessage(value) {
+    if (typeof value !== "string" || /[<>{}\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(value) || /https?:\/\/|www\.|(?:api[_ -]?key|bearer|sk-[a-z0-9]{8})/i.test(value)) return "";
+    const line = value.trim().replace(/\s+/g, " ");
+    return line.length >= 12 && line.length <= 180 && /[a-z]/i.test(line) ? line : "";
+  }
+  function applyWhiteMessages(sim, log) {
+    if (log.command === 1) return;
+    for (const row of log.agents || []) {
+      if (row.role !== "white") continue;
+      const event = sim.events.find((e) => e.t === row.t && e.id === row.event && announce(e));
+      if (!event) continue;
+      const line = row.source === "model" && plainMessage(row.message);
+      event.agent = line ? "model" : "scripted";
+      if (line) event.detail = "White Cell · " + line + "\n" + event.detail;
+    }
+  }
+  function agentCounts(log, through) {
+    const counts = { red: 0, white: 0, fallback: 0 };
+    for (const row of log.agents || []) {
+      if (row.t > through || row.role !== "red" && row.role !== "white") continue;
+      if (row.source === "model") counts[row.role]++;
+      else counts.fallback++;
+    }
+    return counts;
+  }
+  function redSource(log, t) {
+    if (log?.command === 1) {
+      const entry = log.agents?.find((r) => r.role === "red" && r.t === t);
+      return entry?.source === "model" ? "Model" : entry ? "Local fallback" : "Local";
+    }
+    if (!log?.agents?.length) return "";
+    const row = log.agents.find((r) => r.role === "red" && r.t === t);
+    return row?.source === "model" ? "Model" : row ? "Scripted fallback" : "Scripted";
+  }
+  function redReason(log, order2, reason) {
+    const source2 = redSource(log, order2.t);
+    if (order2.trigger) return [source2, "Plan " + order2.plan, order2.trigger, reason].filter(Boolean).join(" · ");
+    return source2 ? source2 + " · " + reason : reason;
+  }
+  function opportunity(game2, req) {
+    const { t, high } = req;
+    const { world: world2, log, sim } = game2;
+    if (!Number.isFinite(t) || !Number.isFinite(high) || t < 0 || t > high || high > world2.duration)
+      throw new Error("Invalid exercise time.");
+    const red = sim.red.find((r) => r.t >= high && menus.get(sim)?.has(r.t));
+    const command = log.command === 1;
+    const white = command ? whiteCases(sim).find((e) => e.t >= high) : sim.events.find((e) => e.t >= high && !e.agent && announce(e));
+    const next = Math.min(red?.t ?? world2.duration, white?.t ?? world2.duration);
+    if (next === world2.duration) return { next: -1 };
+    if (t !== next) return { next };
+    if (red?.t === next && !(command && white?.t === next))
+      return { next, role: "red", order: red, command, ...menus.get(sim).get(next) };
+    return { next, role: "white", command, event: white };
+  }
+  function commandPrompt({ order: order2, options, context }) {
+    const { trigger, plan: plan2, budget, active, recent, observations } = context;
+    const choices2 = options.map(({ type, target, rationale }, i) => ({
+      choice: "c" + (i + 1),
+      type,
+      target,
+      rationale,
+      ...budget > 1 && { pairs: options.flatMap((o, j) => pairAllowed(options[i], o) ? ["c" + (j + 1)] : []) }
+    }));
+    return [
+      "You control Red against a human in the fictional game Watchfloor. Preserve uncertainty about your side while the player tries to collect reliable evidence.",
+      "Use the new observation and results of prior orders to maintain or revise the plan. Avoid repeating ineffective actions. When uncertain, consider scouting or holding in reserve.",
+      'Use only the game choices below. Return exactly one JSON object like {"plan":"recon","orders":["c1"]}. Select one plan from plans and one choice. Only add a second choice from the first choice’s pairs list.',
+      JSON.stringify({
+        time: dtg(order2.t),
+        stage: order2.estimate.stageName,
+        trigger,
+        plan: plan2,
+        plans: PLAN_KEYS,
+        observations,
+        estimate: order2.estimate.lines,
+        active,
+        recent,
+        budget,
+        options: choices2
+      })
+    ].join("\n");
+  }
+  function casePrompt({ t, title, kind, facts, options }) {
+    return [
+      "You are White, impartial adjudicator in the fictional Watchfloor game. Decide this case before the engine applies the outcome. Follow the standard in the facts. Neither side is your client.",
+      'Choose exactly one option by id. Return just JSON {"ruling":"option id","reason":"one plain sentence of 12 to 180 characters supporting this ruling"}. Use only supplied facts. Do not invent numbers, conditions or intelligence.',
+      JSON.stringify({ time: dtg(t), kind, title, facts, options: options.map(({ id, label }) => ({ id, label })) })
+    ].join("\n");
+  }
+  function redPrompt(order2, options) {
+    const { stageName, intent, lines: lines2 } = order2.estimate;
+    const state = {
+      time: dtg(order2.t),
+      stage: stageName,
+      intent,
+      observations: lines2,
+      options: options.map(({ type, target, rationale }, i) => ({ choice: "c" + (i + 1), type, target, rationale }))
+    };
+    return [
+      "You play Red in Watchfloor, a fictional strategy game. Select one listed game action consistent with your stage and observations.",
+      'Use only the supplied options. Return exactly one JSON object such as {"choice":"c1"} with the selected choice ID. No other text.',
+      JSON.stringify(state)
+    ].join("\n");
+  }
+  function whiteFacts(world2, event) {
+    const facts = { time: dtg(event.t), title: event.title, ruling: event.detail };
+    if (event.t === 0 || event.kind === "pir_issued") {
+      facts.issued = world2.pirs.filter((p) => p.issued <= event.t && (!event.t || p.id === event.pir)).map(({ id, title, priority, question, deadline }) => ({ id, title, priority, question, due: dtg(deadline) }));
+    }
+    return facts;
+  }
+  function whitePrompt(facts) {
+    return [
+      "You are the White Cell controller in the fictional game Watchfloor. Announce this issued event to the player in plain English.",
+      "Use one concise sentence of 12 to 180 characters. Cover the main change or briefing priority. Do not answer intelligence questions, predict future events, give orders or add facts.",
+      'Return exactly one JSON object {"message":"your announcement"} without markup or commentary. Use only these exercise facts.',
+      JSON.stringify(facts)
+    ].join("\n");
+  }
+  function ticket(world2, slot) {
+    const field = slot.command ? slot.order ? "command" : "ruling" : slot.order ? "choice" : "message";
+    const prompt = slot.command ? slot.order ? commandPrompt(slot) : casePrompt(slot.event) : slot.order ? redPrompt(slot.order, slot.options) : whitePrompt(whiteFacts(world2, slot.event));
+    const stamp = roll(world2.seed, prompt).toString(36).slice(2);
+    return { id: [world2.id, slot.role, slot.next, slot.event?.id || "", stamp].join("/"), prompt, field };
+  }
+  function agentNext(game2, req) {
+    const slot = opportunity(game2, req);
+    const status = { next: slot.next, due: !!slot.role, counts: agentCounts(game2.log, req.t) };
+    return slot.role ? { ...status, role: slot.role, ...ticket(game2.world, slot) } : status;
+  }
+  function announcement(value, facts) {
+    const line = plainMessage(value);
+    if (!line) return "";
+    const known = JSON.stringify(facts).toUpperCase();
+    if ((line.match(/\bPIR[- ]?\d+[a-z]?\b/gi) || []).some((id) => !known.includes(id.toUpperCase().replace(/^PIR[- ]?/, "PIR-")))) return "";
+    const numbers = new Set(known.match(/\d+/g));
+    if ((line.match(/\d+/g) || []).some((n) => !numbers.has(n))) return "";
+    return line;
+  }
+  function agentCommit(game2, req) {
+    const slot = opportunity(game2, req);
+    if (!slot.role || req.id !== ticket(game2.world, slot).id)
+      return { ok: false, why: "Agent opportunity expired." };
+    const row = { role: slot.role, t: slot.next, source: "scripted" };
+    if (slot.command) {
+      const answer = req.fallback ? null : req.decision;
+      if (slot.role === "red") {
+        if (PLAN_KEYS.includes(answer?.plan) && Array.isArray(answer.orders) && answer.orders.length <= 2) {
+          const selected = answer.orders.map((id) => slot.options.find((m, i) => id === "c" + (i + 1)));
+          if (allowed(selected, slot.context.budget)) {
+            const orders = selected.map(({ type, target, provenance }) => ({ type, target, provenance }));
+            Object.assign(row, { source: "model", plan: answer.plan, orders, ...orders[0] });
+          }
+        }
+      } else {
+        row.event = slot.event.id;
+        const option = slot.event.options.find((o) => o.id === answer?.ruling);
+        const message = option && announcement(answer.reason, {
+          time: dtg(slot.next),
+          title: slot.event.title,
+          facts: slot.event.facts,
+          option: option.label
+        });
+        if (message) Object.assign(row, { source: "model", ruling: option.id, message });
+        else Object.assign(row, slot.event.fallback);
+      }
+    } else if (slot.role === "red") {
+      const move = !req.fallback && slot.options.find((m, i) => req.choice === "c" + (i + 1));
+      if (move) {
+        const { type, target, provenance } = move;
+        Object.assign(row, { source: "model", type, target, provenance });
+      }
+    } else {
+      row.event = slot.event.id;
+      const message = !req.fallback && announcement(req.message, whiteFacts(game2.world, slot.event));
+      if (message) Object.assign(row, { source: "model", message });
+    }
+    (game2.log.agents ??= []).push(row);
+    game2.save();
+    if (row.role === "red" && row.source === "model" && !game2.sim.red.some((r) => r.t === row.t && (row.orders || [row]).every((o) => r.moves.some((m) => sameMove(m, o))))) {
+      game2.log.agents.pop();
+      game2.log.agents.push({ role: row.role, t: row.t, source: "scripted" });
+      game2.save();
+      return { source: "scripted" };
+    }
+    return { source: row.source };
   }
 
   // src/intercept.js
@@ -2445,7 +3126,7 @@ The estimate is dead-reckoned from that report.`,
   }
   var anchors = /* @__PURE__ */ new Map();
   function anchorField(id, u, v) {
-    const { middle, bearing: bearing3 } = surveyedRunway(id), [lon, lat] = from(middle, bearing3 + 180 + Math.atan2(v, u) / RAD5, Math.hypot(u, v));
+    const { middle, bearing: bearing2 } = surveyedRunway(id), [lon, lat] = from(middle, bearing2 + 180 + Math.atan2(v, u) / RAD5, Math.hypot(u, v));
     const anchor = Object.freeze({ id, lat, lon });
     anchors.set(id, anchor);
     return anchor;
@@ -2584,25 +3265,25 @@ The estimate is dead-reckoned from that report.`,
     return { link, lane, bayV, bays, dir, box: [Math.min(link, far2), Math.min(lane - s * 13, edge), Math.max(link, far2), Math.max(lane - s * 13, edge)] };
   }
   function bayOf(field, dir, index) {
-    const pad = padOf(field, dir);
-    return pad.bays[index % pad.bays.length];
+    const pad2 = padOf(field, dir);
+    return pad2.bays[index % pad2.bays.length];
   }
   function wayOn(field, bay, dir) {
-    const rw = field.runways[0], s = field.side, pad = padOf(field, dir), end = dir > 0 ? rw.a : rw.b, slant = Math.abs(bay.v - pad.lane), r = 30;
-    const start2 = dir > 0 ? Math.max(end + LINE_UP, pad.link + r + 12) : Math.min(end - LINE_UP, pad.link - r - 12);
+    const rw = field.runways[0], s = field.side, pad2 = padOf(field, dir), end = dir > 0 ? rw.a : rw.b, slant = Math.abs(bay.v - pad2.lane), r = 30;
+    const start2 = dir > 0 ? Math.max(end + LINE_UP, pad2.link + r + 12) : Math.min(end - LINE_UP, pad2.link - r - 12);
     const round3 = Array.from({ length: 9 }, (_, i) => {
       const a = i / 8 * Math.PI / 2;
-      return [pad.link + dir * r * (1 - Math.cos(a)), rw.v + s * r * (1 - Math.sin(a))];
+      return [pad2.link + dir * r * (1 - Math.cos(a)), rw.v + s * r * (1 - Math.sin(a))];
     });
-    return { start: start2, points: [[bay.u, bay.v], [bay.u - dir * slant, pad.lane], [pad.link + dir * 12, pad.lane], [pad.link, pad.lane - s * 12], ...round3, [start2, rw.v]] };
+    return { start: start2, points: [[bay.u, bay.v], [bay.u - dir * slant, pad2.lane], [pad2.link + dir * 12, pad2.lane], [pad2.link, pad2.lane - s * 12], ...round3, [start2, rw.v]] };
   }
   function wayToPad(field, stand, bay, dir) {
     const slant = Math.abs(field.taxiway - bay.v), turnIn = bay.u + dir * slant, throat = nearest(field.throats, stand.u + (turnIn - stand.u) * 0.2);
     return { points: [[stand.u, stand.v], [stand.u, field.lane], [throat, field.lane], [throat, field.taxiway], [turnIn, field.taxiway], [bay.u, bay.v]] };
   }
   function wayFromPad(field, stand, bay, dir) {
-    const s = field.side, pad = padOf(field, dir), slant = Math.abs(bay.v - pad.lane), throat = nearest(field.throats, stand.u + (pad.link - stand.u) * 0.2), beside = stand.u + (throat > stand.u ? 1 : -1) * field.spacing / 2;
-    return { points: [[bay.u, bay.v], [bay.u - dir * slant, pad.lane], [pad.link + dir * 12, pad.lane], [pad.link, pad.lane + s * 12], [pad.link, field.taxiway], [throat, field.taxiway], [throat, field.lane], [beside, field.lane], [beside, field.back], [stand.u, field.back], [stand.u, stand.v]] };
+    const s = field.side, pad2 = padOf(field, dir), slant = Math.abs(bay.v - pad2.lane), throat = nearest(field.throats, stand.u + (pad2.link - stand.u) * 0.2), beside = stand.u + (throat > stand.u ? 1 : -1) * field.spacing / 2;
+    return { points: [[bay.u, bay.v], [bay.u - dir * slant, pad2.lane], [pad2.link + dir * 12, pad2.lane], [pad2.link, pad2.lane + s * 12], [pad2.link, field.taxiway], [throat, field.taxiway], [throat, field.lane], [beside, field.lane], [beside, field.back], [stand.u, field.back], [stand.u, stand.v]] };
   }
   var nearest = (list, to) => list.reduce((best, x) => Math.abs(x - to) < Math.abs(best - to) ? x : best, list[0]);
 
@@ -2703,7 +3384,7 @@ The estimate is dead-reckoned from that report.`,
     }
     return film;
   }
-  function conditions(world2, { lat, lon }, t, cover, fixed = false) {
+  function conditions2(world2, { lat, lon }, t, cover, fixed = false) {
     const wx = world2.weather, hours = t / 3600;
     const seed = wx.noise_seed ?? world2.seed;
     const local2 = fixed && cover != null ? densityFor(cover) : density(wx, lat, lon, hours);
@@ -2803,11 +3484,11 @@ The estimate is dead-reckoned from that report.`,
       const f = run[hi] > run[lo] ? (s - run[lo]) / (run[hi] - run[lo]) : 0;
       return [points[lo][0] + (points[hi][0] - points[lo][0]) * f, points[lo][1] + (points[hi][1] - points[lo][1]) * f];
     };
-    const pose3 = (d, span2 = 20) => {
+    const pose2 = (d, span2 = 20) => {
       const here = at(d), lo = Math.max(0, d - span2 / 2), hi = Math.min(length, d + span2 / 2), a = at(lo), b = at(hi);
       return { x: here[0], z: here[1], way: Math.hypot(b[0] - a[0], b[1] - a[1]) > 1e-6 ? Math.atan2(b[1] - a[1], b[0] - a[0]) : null };
     };
-    return { length, at, pose: pose3, points };
+    return { length, at, pose: pose2, points };
   }
   function turnOnto([x0, z0], way0, [x1, z1], way1, r) {
     const dx = x1 - x0, dz = z1 - z0, d = Math.hypot(dx, dz) / r, phi = Math.atan2(dz, dx), mod = (a2) => (a2 % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
@@ -2863,10 +3544,10 @@ The estimate is dead-reckoned from that report.`,
     return out;
   }
   function travel(length, v, a) {
-    const short = length < v * v / a, top = short ? Math.sqrt(length * a) : v, ramp2 = top / a, total = short ? 2 * ramp2 : length / v + ramp2;
+    const short = length < v * v / a, top = short ? Math.sqrt(length * a) : v, ramp = top / a, total = short ? 2 * ramp : length / v + ramp;
     const at = (s) => {
       const t = Math.max(0, Math.min(total, s));
-      return t < ramp2 ? 0.5 * a * t * t : t > total - ramp2 ? length - 0.5 * a * (total - t) ** 2 : 0.5 * a * ramp2 * ramp2 + top * (t - ramp2);
+      return t < ramp ? 0.5 * a * t * t : t > total - ramp ? length - 0.5 * a * (total - t) ** 2 : 0.5 * a * ramp * ramp + top * (t - ramp);
     };
     return { total, at };
   }
@@ -3036,8 +3717,8 @@ The estimate is dead-reckoned from that report.`,
         const run = Math.min(...field.links.map((u) => (u - way2.start) * dir).filter((d) => d > 0)) - 65;
         const top = Math.sqrt((2 * run + FLIGHT.taxi ** 2 / air.brake) / (1 / air.push + 1 / air.brake)), up = top / air.push, slow = (top - FLIGHT.taxi) / air.brake, d1 = 0.5 * air.push * up * up, d2 = top * slow - 0.5 * air.brake * slow * slow;
         const back = pathOf(wayIn(field, stand, dir, way2.start, way2.start + dir * run).points);
-        const ramp2 = FLIGHT.taxi / FLIGHT.taxiPush, total = (back.length - run) / FLIGHT.taxi + ramp2 / 2;
-        const rest = { ...flown(back.length - run, total, FLIGHT.taxi, 0, 0, ramp2), total };
+        const ramp = FLIGHT.taxi / FLIGHT.taxiPush, total = (back.length - run) / FLIGHT.taxi + ramp / 2;
+        const rest = { ...flown(back.length - run, total, FLIGHT.taxi, 0, 0, ramp), total };
         plan2.out = { taxi: taxiOut, go, roll0, start: way2.start, from: move0, abandoned: { top, up, slow, d1, d2, back, rest, until: Math.max(roll0 + up + slow + rest.total + FLIGHT.shutDown, sortie.on ?? -Infinity) } };
         continue;
       }
@@ -3716,6 +4397,523 @@ The estimate is dead-reckoned from that report.`,
     });
   }
 
+  // src/target-data.js
+  var UNDETERMINED = "Not determinable from this image";
+  var MOTION = {
+    observables: [
+      { id: "course", level: "identify", prompt: "Course", options: [...COMPASS, NO_COURSE] },
+      { id: "speed", level: "identify", prompt: "Speed", options: SPEEDS.map((s) => s[0]) }
+    ],
+    keys: [
+      ["Course from one image", "Lay the measuring tool along a hull from stern to bow and read its bearing; the wake trails astern. A formation steers one course."],
+      ["Speed from one image", "Behind a hull under way the transverse waves of the wake lie one wavelength apart: 2πV²/g, about 11 m at 8 kt, 38 m at 15 kt, 106 m at 25 kt. Measure crest to crest along the track, in an image fine enough to show the crests. No wake at all: stopped or drifting."],
+      ["Course and speed made good", "Two fixes on the subject from exposures twenty minutes to three hours apart: the bearing and the distance between them over the time between them."]
+    ]
+  };
+  function worksheetFor(pir, moving = false) {
+    if (pir.parts) {
+      const spec2 = PARTED[pir.key], id = pir.parts.moving.id;
+      return { ...spec2, parts: partWords(pir), observables: [...spec2.observables, ...MOTION.observables.map((o) => ({ ...o, part: id }))], keys: [...spec2.keys, ...MOTION.keys] };
+    }
+    const spec = TARGETS[pir.key];
+    return moving ? { ...spec, observables: [...spec.observables, ...MOTION.observables], keys: [...spec.keys, ...MOTION.keys] } : spec;
+  }
+  var partWords = (pir) => pir.parts ? { [pir.parts.fixed.id]: pir.parts.fixed.name, [pir.parts.moving.id]: pir.parts.moving.name } : null;
+  var TARGETS = {
+    AMPHIB: {
+      place: "East pier and hardstand, Yulin Naval Base",
+      observables: [
+        {
+          id: "count",
+          level: "detect",
+          prompt: "Large hulls alongside the east pier",
+          options: ["None", "One or two", "Three or four", "Five or more"],
+          truth: { true: 2, benign: 2, different: 2 }
+        },
+        {
+          id: "type",
+          level: "identify",
+          prompt: "Hull type, by length and deck layout",
+          options: ["Amphibious assault ships", "Roll-on/roll-off ferries and a hospital ship", "Minelayers and ammunition auxiliaries", "Destroyers or frigates"],
+          truth: { true: 0, benign: 1, different: 2 }
+        },
+        {
+          id: "activity",
+          level: "classify",
+          prompt: "Activity on the hardstand",
+          options: ["Military vehicles staged in rows", "Buses and crowds on foot", "Cylindrical objects on rail cradles being craned aboard", "Hardstand empty"],
+          truth: { true: 0, benign: 1, different: 2 }
+        }
+      ],
+      keys: [
+        ["Amphibious assault ship", "230 to 250 m. Flat flight deck the full length, island to starboard, helicopter spots, square stern with a well-dock gate."],
+        ["Roll-on/roll-off ferry", "170 to 200 m. White hull, tall boxy superstructure the full length, stern ramp, funnel aft."],
+        ["Hospital ship", "About 180 m. White hull, red crosses on the deck and sides."],
+        ["Minelayer", "100 to 130 m. Grey. Mine rails running to the stern, a crane amidships."],
+        ["Ammunition auxiliary", "110 to 130 m. Grey. Cargo kingposts and a clear working deck."]
+      ]
+    },
+    SORTIE: {
+      place: "East pier, basin and harbour mouth, Yulin Naval Base",
+      observables: [
+        {
+          id: "pier",
+          level: "detect",
+          prompt: "Large hulls alongside the east pier",
+          options: ["None: the pier is empty", "One or two", "Three or four"],
+          truth: { true: 0, benign: 0, different: 2 }
+        },
+        {
+          id: "where",
+          level: "identify",
+          prompt: "Where the large ships are",
+          options: ["At sea south of the harbour mouth, in column", "On moorings inside the breakwater", "Still alongside the pier"],
+          truth: { true: 0, benign: 1, different: 2 }
+        },
+        {
+          id: "sea",
+          level: "identify",
+          prompt: "Vessels under way outside the harbour mouth",
+          options: ["Four large ships, long wakes, heading south", "None", "A column of eight small fast craft"],
+          truth: { true: 0, benign: 1, different: 2 }
+        }
+      ],
+      keys: [
+        ["Large ship under way", "200 m and more. A long white wake; the bow wave shows the heading."],
+        ["Ship on a storm mooring", "No wake. Lies to a buoy inside the breakwater, often with awnings rigged."],
+        ["Fast attack craft", "About 43 m. A short hull with a wake several times its own length at speed."]
+      ]
+    },
+    SUBS: {
+      place: "Ballistic-missile submarine piers, Yulin submarine base",
+      observables: [
+        {
+          id: "berths",
+          level: "detect",
+          prompt: "Occupied berths at the four ballistic-missile submarine piers",
+          options: ["Two of four", "Three of four", "All four", "None"],
+          truth: { true: 0, benign: 0, different: 2 }
+        },
+        {
+          id: "docks",
+          level: "classify",
+          prompt: "The dry docks on the north side",
+          options: ["Empty, gates open", "Two hulls in dock, staging rigged, gates shut"],
+          truth: { true: 0, benign: 1, different: 0 }
+        },
+        {
+          id: "attack",
+          level: "classify",
+          prompt: "The attack-submarine piers to the south-west",
+          options: ["Three hulls alongside", "Empty; a tender is leaving its berth"],
+          truth: { true: 0, benign: 0, different: 1 }
+        }
+      ],
+      keys: [
+        ["Ballistic-missile submarine", "About 135 m. A raised missile deck aft of the sail, with two rows of hatches."],
+        ["Nuclear attack submarine", "About 110 m. Slender, no raised deck."],
+        ["Hull in dry dock", "The dock floor is dry and grey, the gate is shut and staging surrounds the hull."]
+      ]
+    },
+    RADARS: {
+      place: "North spit, Fiery Cross Reef",
+      observables: [
+        {
+          id: "pads",
+          level: "detect",
+          prompt: "New construction on the north spit",
+          options: ["No new construction", "Two new cleared pads with structures", "Four or more new pads"],
+          truth: { true: 1, benign: 1, different: 1 }
+        },
+        {
+          id: "revet",
+          level: "classify",
+          prompt: "The pads",
+          options: ["Revetted: earth berms on three sides", "Open, no revetment"],
+          truth: { true: 0, benign: 1, different: 0 }
+        },
+        {
+          id: "what",
+          level: "target",
+          prompt: "What stands on the pads",
+          options: [
+            "Shelters carrying rotating flat-array antennas, with cable trenches",
+            "A radome on a mast, and a plant with storage tanks",
+            "Wheeled transporter-launchers with canisters elevated"
+          ],
+          truth: { true: 0, benign: 1, different: 2 }
+        }
+      ],
+      keys: [
+        ["Air-search radar", "A shelter of about 12 m carrying a flat rectangular array about 10 m wide; cable trenches lead to a generator hut."],
+        ["Weather radar", "A single white radome of about 6 m on a mast or small building. No revetment."],
+        ["Desalination plant", "A long low building with a row of cylindrical storage tanks."],
+        ["Anti-ship missile launcher", "A wheeled vehicle of about 12 m with a canister pack raised at the rear; a reload vehicle near by."]
+      ]
+    },
+    FIGHTERS: {
+      place: "Airfield apron, Fiery Cross Reef",
+      observables: [
+        {
+          id: "count",
+          level: "detect",
+          prompt: "Aircraft-sized objects on the apron",
+          options: ["None", "One to four", "Five to eight", "More than eight"],
+          truth: { true: 2, benign: 2, different: 2 }
+        },
+        {
+          id: "type",
+          level: "classify",
+          prompt: "What the objects are",
+          options: ["Swept-wing fighters", "Decoys: no undercarriage shadow, some collapsed", "Large straight-wing uncrewed aircraft"],
+          truth: { true: 0, benign: 1, different: 2 }
+        },
+        {
+          id: "support",
+          level: "classify",
+          prompt: "Ground support on the apron",
+          options: ["Fuel bowsers and weapons trolleys alongside", "None", "Control vans with satellite dishes"],
+          truth: { true: 0, benign: 1, different: 2 }
+        }
+      ],
+      keys: [
+        ["Fighter", "About 22 m long, 15 m span. Swept wing, twin fins. Casts a shadow with a gap beneath: it stands on its undercarriage."],
+        ["Inflatable decoy", "The same outline lying flat on the apron: its shadow touches it all round. Sags or collapses in wind."],
+        ["Strike drone", "About 11 m long, 20 m span. Long straight wing, slender fuselage, V tail."]
+      ]
+    },
+    COMBATANTS: {
+      place: "Mid-strait, Bashi Channel",
+      observables: [
+        {
+          id: "count",
+          level: "detect",
+          prompt: "Vessels in company, southbound",
+          options: ["None", "Two", "Three or more"],
+          truth: { true: 1, benign: 1, different: 1 }
+        },
+        {
+          id: "type",
+          level: "identify",
+          prompt: "What they are, by length and outline",
+          options: ["Two warships of 130 to 160 m", "A ship of about 140 m with a small vessel of under 50 m", "An auxiliary leading a low, narrow hull of about 75 m"],
+          truth: { true: 0, benign: 1, different: 2 }
+        },
+        {
+          id: "class",
+          level: "classify",
+          prompt: "Identifying features",
+          options: [
+            "Gun forward, missile cells, mast, flight deck aft: destroyers",
+            "Large stern sheave and cable tanks: a cable ship, with a tug",
+            "Cranes and a surfaced submarine with a sail: a tender and a submarine"
+          ],
+          truth: { true: 0, benign: 1, different: 2 }
+        }
+      ],
+      keys: [
+        ["Destroyer", "About 157 m, beam 17 m. Gun forward, a dark grid of missile cells, an integrated mast, a flight deck aft."],
+        ["Cable-laying ship", "About 140 m. White and blue. A large sheave over the stern, circular cable tanks, a helideck forward."],
+        ["Tug", "Under 40 m, broad for its length."],
+        ["Submarine tender", "About 150 m. Grey auxiliary with heavy cranes amidships."],
+        ["Diesel submarine, surfaced", "About 75 m, beam 8 m. Black, low in the water, a sail, a narrow wake."]
+      ]
+    },
+    BARRIER: {
+      place: "Northern entrance, Bashi Channel",
+      observables: [
+        {
+          id: "line",
+          level: "detect",
+          prompt: "A line of objects on the water",
+          options: ["A line of small objects with two vessels at one end", "No line: two small craft working back and forth"],
+          truth: { true: 0, benign: 0, different: 1 }
+        },
+        {
+          id: "what",
+          level: "classify",
+          prompt: "What the objects are",
+          options: ["Rectangular pontoons, linked end to end", "Circular pens, in a string under tow", "No floating objects; spheres on the craft's stern racks"],
+          truth: { true: 0, benign: 1, different: 2 }
+        },
+        {
+          id: "across",
+          level: "classify",
+          prompt: "How it lies",
+          options: ["Across the entrance, anchored at the shore", "Along the channel, moving with its tow", "Nothing lies across the entrance"],
+          truth: { true: 0, benign: 1, different: 2 }
+        }
+      ],
+      keys: [
+        ["Barrier pontoon", "A rectangle of about 12 by 4 m. Linked end to end in a straight line, anchored at one shore."],
+        ["Aquaculture pen", "A ring of about 28 m. Towed in a string by small tenders; each leaves a wake."],
+        ["Minelaying craft", "About 18 m. A rack of spheres at the stern; a slow, regular track across the channel."]
+      ]
+    },
+    MILITIA: {
+      place: "Lee of the bank, Scarborough Shoal",
+      observables: [
+        {
+          id: "count",
+          level: "detect",
+          prompt: "Small vessels on the lee side of the bank",
+          options: ["Fewer than ten", "About twenty", "About forty", "More than sixty"],
+          truth: { true: 2, benign: 2, different: 2 }
+        },
+        {
+          id: "pattern",
+          level: "identify",
+          prompt: "How they lie",
+          options: ["Rafted hull to hull in three tight clusters", "Anchored singly, scattered"],
+          truth: { true: 0, benign: 1, different: 0 }
+        },
+        {
+          id: "what",
+          level: "classify",
+          prompt: "What they are",
+          options: [
+            "Steel trawlers of one type, no nets, some with covered deck cargo",
+            "Mixed fishing boats with nets and floats on deck",
+            "Trawlers rafted round grey craft with canister launchers"
+          ],
+          truth: { true: 0, benign: 1, different: 2 }
+        }
+      ],
+      keys: [
+        ["Militia trawler", "About 50 m. Steel hull, one type throughout, clean decks with no nets; rafts up in clusters."],
+        ["Fishing boat", "20 to 40 m. Wood or steel, mixed colours; nets and orange floats on deck."],
+        ["Missile boat", "About 43 m, beam 12 m. Twin hulls, grey-blue, box launchers aft."]
+      ]
+    },
+    SAG: {
+      place: "East of Scarborough Shoal",
+      observables: [
+        {
+          id: "count",
+          level: "detect",
+          prompt: "Large vessels in the group",
+          options: ["One or two", "Four", "Six or more"],
+          truth: { true: 1, benign: 1, different: 1 }
+        },
+        {
+          id: "move",
+          level: "identify",
+          prompt: "What they are doing",
+          options: ["Under way in a loose formation, wakes", "Drifting, no wakes, headings random", "Stopped in pairs with small craft alongside"],
+          truth: { true: 0, benign: 1, different: 2 }
+        },
+        {
+          id: "type",
+          level: "identify",
+          prompt: "What they are, by length and outline",
+          options: [
+            "One warship of about 180 m and three of about 130 m",
+            "Four merchant ships of 190 to 225 m with deck cranes",
+            "Replenishment ships and tankers of about 180 m"
+          ],
+          truth: { true: 0, benign: 1, different: 2 }
+        }
+      ],
+      keys: [
+        ["Cruiser", "About 180 m, beam 20 m. Two large fields of missile cells, an integrated mast, a hangar and flight deck aft."],
+        ["Frigate", "About 134 m, beam 16 m. Gun, a small field of missile cells, a flight deck aft."],
+        ["Bulk carrier", "190 to 225 m, beam 32 m. A long deck of hatch covers, cranes between them, the bridge right aft."],
+        ["Replenishment ship", "About 178 m. Grey. Kingposts with hoses amidships, a flight deck aft."],
+        ["Tanker", "About 180 m. A deck of pipework along the centreline, the bridge aft."]
+      ]
+    },
+    DREDGE: {
+      place: "Lagoon entrance, Scarborough Shoal",
+      observables: [
+        {
+          id: "count",
+          level: "detect",
+          prompt: "Large vessels inside the lagoon entrance",
+          options: ["None", "Three", "Six or more"],
+          truth: { true: 1, benign: 1, different: 1 }
+        },
+        {
+          id: "type",
+          level: "identify",
+          prompt: "What they are, by length and outline",
+          options: [
+            "Three of 110 to 130 m with a ladder boom forward: cutter-suction dredgers",
+            "A crane barge and two ships of 60 to 90 m",
+            "A heavy-lift ship of about 170 m and two barges"
+          ],
+          truth: { true: 0, benign: 1, different: 2 }
+        },
+        {
+          id: "works",
+          level: "identify",
+          prompt: "Works on the reef",
+          options: [
+            "Floating pipelines onto the reef flat, fresh sand fill and a sediment plume",
+            "None: a vessel aground on the reef edge",
+            "A steel platform with a mast, set on piles"
+          ],
+          truth: { true: 0, benign: 1, different: 2 }
+        }
+      ],
+      keys: [
+        ["Cutter-suction dredger", "110 to 130 m, beam 22 m. A ladder boom at the bow, a spud carriage at the stern, a floating pipeline astern."],
+        ["Crane barge", "About 80 m by 28 m. A flat barge with one large crane."],
+        ["Survey ship", "60 to 90 m. White, an A-frame aft."],
+        ["Heavy-lift ship", "About 170 m, beam 40 m. A long open flat deck, bridge right forward."]
+      ]
+    }
+  };
+  var PARTED = {
+    SORTIE: {
+      place: "East pier and moorings, Yulin Naval Base; and the sea to the south",
+      observables: [
+        {
+          id: "pier",
+          part: "harbour",
+          level: "detect",
+          prompt: "Large hulls alongside the east pier",
+          options: ["None: the pier is empty", "One or two", "Three or four"],
+          truth: { true: 0, benign: 0, different: 2 }
+        },
+        {
+          id: "where",
+          part: "harbour",
+          level: "identify",
+          prompt: "Where the large ships are",
+          options: ["Not in the harbour: the pier and the storm moorings are empty", "On the storm moorings inside the breakwater", "Still alongside the pier"],
+          truth: { true: 0, benign: 1, different: 2 }
+        },
+        {
+          id: "sea",
+          part: "sea",
+          level: "identify",
+          prompt: "What is under way to seaward",
+          options: ["Four large ships in column, long wakes", "A column of eight small fast craft"],
+          truth: { true: 0, different: 1 }
+        }
+      ],
+      keys: TARGETS.SORTIE.keys
+    },
+    BARRIER: {
+      place: "Northern entrance, Bashi Channel; and the line reported there",
+      observables: [
+        {
+          id: "across",
+          part: "entrance",
+          level: "classify",
+          prompt: "What lies across the entrance",
+          options: ["A line of floats from the shore across the entrance, anchored", "Nothing lies across the entrance"],
+          truth: { true: 0, benign: 1, different: 1 }
+        },
+        {
+          id: "line",
+          part: "line",
+          level: "detect",
+          prompt: "The line reported",
+          options: ["A line of small objects with two vessels at one end", "No line: two small craft working back and forth"],
+          truth: { true: 0, benign: 0, different: 1 }
+        },
+        {
+          id: "what",
+          part: "line",
+          level: "classify",
+          prompt: "What the objects are",
+          options: ["Rectangular pontoons, linked end to end", "Circular pens, in a string under tow", "No floating objects; spheres on the craft's stern racks"],
+          truth: { true: 0, benign: 1, different: 2 }
+        }
+      ],
+      keys: TARGETS.BARRIER.keys
+    }
+  };
+  var RANK2 = { none: 0, detect: 1, identify: 2, classify: 3, target: 4 };
+  var UNSEEN = { level: "none", deceived: false };
+  function answerKey(pir, support, motion = null) {
+    const parted = !!pir.parts, spec = parted ? PARTED[pir.key] : TARGETS[pir.key];
+    const rows = spec.observables.map((o) => {
+      const s = parted && support.parts ? support.parts[o.part] || UNSEEN : support, there = o.truth[pir.variant] != null;
+      const can = there && !s.deceived && RANK2[s.level] >= RANK2[o.level];
+      return { id: o.id, prompt: o.prompt, determinable: can, answer: can ? o.options[o.truth[pir.variant]] : UNDETERMINED, ...parted ? { part: o.part } : {} };
+    });
+    if (motion) for (const o of MOTION.observables) {
+      const accept = motion.accept[o.id];
+      rows.push({
+        id: o.id,
+        prompt: o.prompt,
+        determinable: accept.length > 0,
+        answer: accept[0] || UNDETERMINED,
+        accept: accept.length ? accept : [UNDETERMINED],
+        ...parted ? { part: pir.parts.moving.id } : {}
+      });
+    }
+    return rows;
+  }
+  function gradeFinding(pir, support, finding, motion = null) {
+    const key = answerKey(pir, support, motion), answers = new Map((finding?.answers || []).map((a) => [a.id, a.answer]));
+    const rows = key.map((k) => {
+      const given = answers.get(k.id) ?? null;
+      const credit = (k.accept ? k.accept.includes(given) : given === k.answer) ? 1 : k.determinable && given === UNDETERMINED ? 0.5 : 0;
+      return { ...k, given, credit };
+    });
+    return { rows, rate: rows.length ? rows.reduce((s, r) => s + r.credit, 0) / rows.length : 0 };
+  }
+
+  // src/worksheets.js
+  var sequenceOf = (id) => Number(id?.match?.(/-(\d+)$/)?.[1] ?? Infinity);
+  function recordFinding(log, shot, finding) {
+    if (!Number.isFinite(finding?.t) || finding.t < shot.t || finding.t < shot.availableAt || shot.bumped)
+      throw new Error("Exposure has not been delivered.");
+    if (finding.t < shot.finding?.t) throw new Error("Return to the latest worksheet before recording findings.");
+    const history = (log.worksheets ??= {})[shot.id] ??= { prior: [] };
+    if (shot.finding) history.prior.push({ after: history.after, finding: shot.finding });
+    history.after = log.seq;
+    return { ...finding, answers: finding.answers.map((a) => ({ ...a })) };
+  }
+  function archivedFinding(world2, report, id) {
+    const pir = world2.pirs.find((p) => p.id === report.pir);
+    if (!pir || !report.text) return;
+    const sources = report.text.split("\n2. IMAGERY AND SOURCES.\n")[1];
+    if (!sources) return;
+    const [list, observations] = sources.split("\n3. OBSERVATION (what the imagery shows).\n");
+    const labels = list.split("\n").filter((line) => line.slice(6).startsWith(id + " // "));
+    if (!observations || labels.length !== 1) return;
+    const prefix = labels[0].slice(0, 6);
+    const matching = observations.split("\n4. ANALYST COMMENT")[0].split("\n").filter((line) => line.startsWith(prefix));
+    if (matching.length !== 1) return;
+    let text = matching[0].slice(prefix.length);
+    const answers = [];
+    const spec = worksheetFor(pir, isMoving(world2, pir));
+    if (!spec) return;
+    for (const { id: id2, prompt, options } of spec.observables) {
+      const label = prompt + ": ";
+      if (!text.startsWith(label)) return;
+      text = text.slice(label.length);
+      const answer = [...options, UNDETERMINED].find((value) => text === value || text.startsWith(value + ". "));
+      if (!answer) return;
+      answers.push({ id: id2, prompt, answer });
+      text = text.slice(answer.length + 2);
+    }
+    return { answers, note: text, t: report.t, recoveredFrom: report.id };
+  }
+  function shotAt(game2, shot, t, cutoff) {
+    const { finding } = shot, history = game2.log.worksheets?.[shot.id];
+    if (!finding || (finding.t ?? shot.availableAt) <= t && (history?.after ?? -1) < cutoff) return shot;
+    const prior = history?.prior.findLast((v) => v.finding.t <= t && (v.after ?? -1) < cutoff);
+    if (prior) return { ...shot, finding: prior.finding };
+    const { finding: omitted, ...original } = shot;
+    if (!history || history.prior[0]?.after === void 0 && history.prior.length) {
+      const report = game2.log.reports.findLast((r) => r.t <= t && sequenceOf(r.id) <= cutoff && r.cites?.includes(shot.id));
+      const archived = report && archivedFinding(game2.world, report, shot.id);
+      if (archived) return { ...original, finding: archived };
+    }
+    return original;
+  }
+  function fixesAtFinding(game2, shot) {
+    const { finding } = shot, history = game2.log.worksheets?.[shot.id];
+    const prior = history?.prior.find((v) => v.finding === finding);
+    const through = finding?.recoveredFrom ? sequenceOf(finding.recoveredFrom) : prior ? prior.after : history?.after;
+    return (game2.log.fixes || []).filter((f) => f.t <= (finding?.t ?? Infinity) && (through == null || sequenceOf(f.id) <= through));
+  }
+
   // src/game.js
   var STEP = 60;
   var AIRBORNE = /* @__PURE__ */ new Set(["transit", "station", "hold", "holding", "rtb"]);
@@ -3802,8 +5000,8 @@ The estimate is dead-reckoned from that report.`,
       return project ? Math.abs(offset) : Math.max(0, offset);
     };
     if (project && pir.aim) {
-      const arrival = start2 + distanceTo(station) / asset.speed_kmh * HOUR3;
-      const ahead = pir.aim(Math.min(arrival, world2.duration), t);
+      const arrival2 = start2 + distanceTo(station) / asset.speed_kmh * HOUR3;
+      const ahead = pir.aim(Math.min(arrival2, world2.duration), t);
       aimed = { ...pir, aim: () => ahead };
       station = stationFor(world2, asset, from2, aimed, profile, t);
     }
@@ -3948,7 +5146,8 @@ The estimate is dead-reckoned from that report.`,
     }
     const legacyWatch = log.v === 1 && !(log.redWatch >= 2);
     if (legacyWatch) sim.legacyWatch = true;
-    const watch = log.v === 1 && !log.redWatch ? null : createRedWatch(world2, legacyWatch);
+    const command = log.command === 1 ? createRedCommand(log.commandSeed ?? seed) : null;
+    const watch = !command && log.v === 1 && !log.redWatch ? null : createRedWatch(world2, legacyWatch, command);
     if (watch) sim.redWatch = watch.state;
     sim.intercepts = log.intercepts || [];
     const signals = watch && reports.filter((r) => r.channel && r.channel !== "COURIER" && r.action !== "WITHHOLD").map((r) => ({ channel: r.channel, t: r.t + 300 }));
@@ -4081,24 +5280,49 @@ The estimate is dead-reckoned from that report.`,
       for (const id of [...fx.comms.keys()].sort()) add("link_silent", { channel: id, name: world2.comms.channels[id]?.name || id });
       for (const h of redHistory) {
         add("own_history", { action: h.action, target: h.target, t_used: h.t_used, until: h.until });
-        if (t < h.until) add("own_measure", { action: h.action, target: h.target, state: t < h.from ? "preparing" : "in force", from: h.from, until: h.until });
+        if (t < h.until) add("own_measure", {
+          action: h.action,
+          target: h.target,
+          state: t < h.from ? "preparing" : "in force",
+          from: h.from,
+          until: h.until,
+          ...command ? { sortie: h.sortie, scoutType: h.scoutType } : {}
+        });
       }
-      return { t, stage: redStageAt(world2, t).key, end: duration, tempo, capacity: world2.meta.red_capacity, budget: 1, seed, observations: obs };
+      return { t, stage: redStageAt(world2, t).key, end: duration, tempo, capacity: world2.meta.red_capacity, budget: 1, seed: command?.seed ?? seed, observations: obs, command: !!command };
     }
     function applyRed(t, snapshot, m) {
-      const n = sim.red.length + 1, source2 = snapshot.observations.find((o) => o.obs_id === m.provenance), spec = tempo.measures[m.type];
-      const draw = (name) => minutes(between(spec[name], roll(seed, `red:${n}:${m.type}:${m.target}:${name}`)) * HOUR3);
-      const from2 = spec ? t + draw("ready") : source2.start, until = spec ? from2 + draw("hours") : source2.end;
-      const row = { ...m, label: world2.doctrine.moves[m.type].label, effect: "", ordered: t, from: from2, until };
-      const past = { action: m.type, target: m.target, t_used: t, from: from2, until };
+      if (command && m.type === "HOLD")
+        return { ...m, ordered: t, from: t, until: t, effect: "No new commitment." };
+      if (command && m.type === "REROUTE") {
+        const result = reroute(world2, sim, t, m);
+        if (!result) return;
+        redHistory.push({ action: m.type, target: m.target, t_used: t, from: result.from, until: result.until });
+        return { ...m, ...result, ordered: t };
+      }
+      const action2 = command ? family(m) : m.type;
+      const n = redHistory.length + 1, source2 = snapshot.observations.find((o) => o.obs_id === m.provenance), spec = tempo.measures[action2];
+      const draw = (name) => minutes(between(spec[name], roll(seed, `red:${n}:${action2}:${m.target}:${name}`)) * HOUR3);
+      let from2 = spec ? t + draw("ready") : source2.start, until = spec ? from2 + draw("hours") : source2.end;
+      if (command && m.type === "FIGHTER_RETASK") {
+        const prior = redHistory.find((h) => h.sortie === m.relieves && h.until > t);
+        const old = sim.effects.find((e) => e.system?.sortie === m.relieves);
+        if (!prior || !old) return;
+        from2 = t + m.travel;
+        until = prior.until;
+        old.system.until = old.until = prior.until = t;
+        stale = true;
+      }
+      const row = { ...m, label: m.label ?? world2.doctrine.moves[action2].label, effect: "", ordered: t, from: from2, until };
+      const past = { action: action2, target: m.target, t_used: t, from: from2, until };
       const window = `from ${dtg(from2)} until ${dtg(until)}`;
-      if (m.type === "DECEPTION") {
+      if (action2 === "DECEPTION") {
         effect("ccd", m.target, from2, until);
-        row.effect = `Camouflage, concealment and deception over ${world2.sectors[m.target].name} ${window}.`;
-      } else if (m.type === "DOWNLINK_DEGRADATION") {
+        row.effect = `${command ? "Decoys and camouflage" : "Camouflage, concealment and deception"} over ${world2.sectors[m.target].name} ${window}.`;
+      } else if (action2 === "DOWNLINK_DEGRADATION") {
         effect("downlink", m.target, from2, until);
         row.effect = `${m.target} downlink jammed ${window}.`;
-      } else if (m.type === "SAT_INTERRUPTION") {
+      } else if (action2 === "SAT_INTERRUPTION") {
         const sat = world2.satellites.find((s) => s.id === m.target);
         const back = Math.min(duration, source2.start + world2.meta.sat_disable_hours * 3600);
         const by = source2.counter;
@@ -4122,7 +5346,7 @@ The estimate is dead-reckoned from that report.`,
 ${story?.text || ""}`.trim(),
           { severity: "major", asset: sat.id, end: back, site: by?.site || null }
         );
-      } else if (m.type === "COMMS_DISRUPTION") {
+      } else if (action2 === "COMMS_DISRUPTION") {
         const ch = world2.comms.channels[m.target], stories = ch.disruptions || [];
         const story = stories[Math.floor(roll(seed, `comms:${n}:${m.target}`) * stories.length)] || { title: "Channel disrupted", how: "", effect: "", restore: "" };
         row.effect = `${ch.name} down ${window}: ${story.title}.`;
@@ -4143,7 +5367,7 @@ ${story.how} ${story.effect}`,
             { severity: "major", channel: m.target, end: until }
           );
         });
-      } else if (m.type === "AIRBORNE_DENIAL") {
+      } else if (action2 === "AIRBORNE_DENIAL") {
         effect("denied", m.target, from2, until);
         const stories = world2.narratives.AIRBORNE_DENIAL || [], story = stories[Math.floor(roll(seed, `deny:${n}:${m.target}`) * stories.length)];
         row.effect = `Airspace over ${world2.sectors[m.target].name} closed to ISR aircraft ${window}.`;
@@ -4155,11 +5379,12 @@ ${story.how} ${story.effect}`,
 ${story?.text || ""}`.trim(),
           { severity: "major", sector: m.target, end: until }
         );
-      } else if (m.type === "UAS_RECON") {
+      } else if (action2 === "UAS_RECON") {
         effect("recon", m.target, from2, until, { scout: "SCOUT-" + n });
-        const type = world2.bases[m.target].hosts?.includes("MALE") && n % 2 ? "MALE" : "HALE";
+        const type = m.scout ?? (world2.bases[m.target].hosts?.includes("MALE") && n % 2 ? "MALE" : "HALE");
         if (watch) {
           past.scout = "SCOUT-" + n;
+          if (command) past.scoutType = type;
           watch.launch(type, m.target, from2, until, t, past.scout);
           row.scout = type;
         }
@@ -4173,7 +5398,7 @@ The WZ-7, a high-altitude, long-endurance (HALE) reconnaissance UAS, has line of
           { severity: "moderate", base: m.target, end: until, scout: "SCOUT-" + n }
         );
       } else {
-        const key = { FIGHTER_CAP: "CAP", SAM_REDEPLOY: "SAM_MOVE", SURFACE_PICKET: "PICKET" }[m.type], kit = world2.event_systems[key];
+        const key = { FIGHTER_CAP: "CAP", SAM_REDEPLOY: "SAM_MOVE", SURFACE_PICKET: "PICKET" }[action2], kit = world2.event_systems[key];
         if (!kit) return;
         const sector = world2.sectors[m.target];
         const system = {
@@ -4191,7 +5416,8 @@ The WZ-7, a high-altitude, long-endurance (HALE) reconnaissance UAS, has line of
           until
         };
         if (watch && key === "CAP") {
-          system.sortie = watch.scramble(system, t);
+          system.sortie = watch.scramble(system, t, m);
+          if (command) past.sortie = system.sortie;
           row.sortie = system.sortie;
         }
         if (watch && key === "PICKET") {
@@ -4208,27 +5434,50 @@ The WZ-7, a high-altitude, long-endurance (HALE) reconnaissance UAS, has line of
         });
       }
       redHistory.push(past);
-      sim.red.push({ t, n, stage: snapshot.stage, estimate: estimate2(world2.doctrine, snapshot), moves: [row], observations: snapshot.observations.length });
+      return row;
     }
-    function review(t) {
+    function review(t, trigger) {
       sim.reviews++;
-      const snapshot = redSnapshot(t), [move] = decide(world2.doctrine, snapshot);
-      if (move) applyRed(t, snapshot, move);
+      const snapshot = redSnapshot(t);
+      const choices2 = command ? commandOrders(command, world2, sim, log, snapshot, trigger, (legal, context) => redSelection(sim, log, t, legal, context)) : decide(world2.doctrine, snapshot, (legal) => redSelection(sim, log, t, legal));
+      const moves = choices2.map((m) => applyRed(t, snapshot, m)).filter(Boolean);
+      if (moves.length) sim.red.push({
+        t,
+        n: sim.red.length + 1,
+        stage: snapshot.stage,
+        estimate: estimate2(world2.doctrine, snapshot),
+        moves,
+        observations: snapshot.observations.length,
+        ...command ? { trigger, plan: command.plan } : {}
+      });
     }
-    function white(ev, t) {
+    function white(ev, t, delayed = null) {
       const eff = ev.effect, c = ev.candidates, until = t + ev.duration, values = { until: dtg(until) };
-      let ok = true;
+      let ok = true, decision = delayed;
+      const select = (items = [""], eligible = () => true) => {
+        if (log.command !== 1 || delayed) return first(items, eligible);
+        const later = t + 1800;
+        decision = ruleInject(world2, sim, log, t, ev, air, items, eligible, later + LATE_EVENT <= duration ? later : null);
+        if (!decision) return null;
+        if (decision.ruling === "defer") {
+          at(later, (now) => white(ev, now, decision));
+          say(t, "white_event", ev.title, decision.label + rulingText(decision), rulingFields(decision));
+          return null;
+        }
+        return decision.option.target;
+      };
       if (eff.comms_down) {
         if (fx.comms.size) {
           const back = Math.max(...[...fx.comms.values()].map((e) => e.until));
-          if (back + LATE_EVENT <= duration) at(back, (now) => white(ev, now));
+          if (back + LATE_EVENT <= duration) at(back, (now) => white(ev, now, delayed));
           return;
         }
+        if (select() === null) return;
         const ch = world2.comms.channels[eff.comms_down];
         effect("comms", eff.comms_down, t, until, { title: ev.title, how: "", effect: "", restore: "", source: "white", cause: eff.cause });
         values.channel = ch.name.toLowerCase();
       } else if (eff.asset_down?.kind === "sat") {
-        const id = first(c.assets, (a) => !fx.satDown.has(a) && !sim.satOutages.some((o) => o.sat === a && o.until > t));
+        const id = select(c.assets, (a) => !fx.satDown.has(a) && !sim.satOutages.some((o) => o.sat === a && o.until > t));
         const sat = world2.satellites.find((s) => s.id === id);
         if (sat) {
           effect("satDown", id, t, until, { why: eff.asset_down.why });
@@ -4236,7 +5485,7 @@ The WZ-7, a high-altitude, long-endurance (HALE) reconnaissance UAS, has line of
         }
         ok = !!sat;
       } else if (eff.asset_down?.kind === "air") {
-        const id = first(c.assets, (a) => air.get(a)?.phase === "parked" && air.get(a).readyAt <= t);
+        const id = select(c.assets, (a) => air.get(a)?.phase === "parked" && air.get(a).readyAt <= t);
         if (id) {
           const ac = air.get(id);
           effect("nmc", id, t, until);
@@ -4245,25 +5494,27 @@ The WZ-7, a high-altitude, long-endurance (HALE) reconnaissance UAS, has line of
         }
         ok = !!id;
       } else if (eff.base_closed) {
-        const id = first(c.bases, (b) => !fx.baseClosed.has(b) && [...air.values()].some((ac) => ac.asset.home.id === b && ac.phase !== "lost"));
+        const id = select(c.bases, (b) => !fx.baseClosed.has(b) && [...air.values()].some((ac) => ac.asset.home.id === b && ac.phase !== "lost"));
         if (id) {
           effect("baseClosed", id, t, until);
           values.base = world2.bases[id].name;
         }
         ok = !!id;
       } else if (eff.latency?.vendor_pick) {
-        const sat = world2.satellites.find((s) => s.id === first(c.assets, (a) => world2.satellites.some((s2) => s2.id === a)));
+        const id = select(c.assets, (a) => world2.satellites.some((s) => s.id === a));
+        const sat = world2.satellites.find((s) => s.id === id);
         if (sat) {
           effect("surge", sat.id, t, until);
           Object.assign(values, { asset: sat.name, asset_type: sat.type, latency: hoursText(world2.meta.surge_latency_hours) });
         }
         ok = !!sat;
       } else if (eff.latency) {
+        if (select() === null) return;
         effect("ped", "SAR", t, until, { delay: ev.delay });
         values.delay = span(ev.delay);
       } else if ("deadline_shift" in eff) {
         const left = world2.meta.brief_leaves_hours * HOUR3;
-        const pir = pirById.get(first(c.pirs, (id) => {
+        const pir = pirById.get(select(c.pirs, (id) => {
           const q = pirById.get(id);
           return q.issued <= t && q.deadline - ev.shift >= t + left && !reports.some((r) => r.pir === id && r.t < t && r.action !== "ESCALATE");
         }));
@@ -4274,20 +5525,36 @@ The WZ-7, a high-altitude, long-endurance (HALE) reconnaissance UAS, has line of
         }
         ok = !!pir;
       } else if (eff.close_denied) {
-        const id = first(c.sectors, (s) => world2.sectors[s]);
+        const id = select(c.sectors, (s) => world2.sectors[s]);
+        if (!id) return;
         effect("closeDenied", id, t, until);
         values.sector = world2.sectors[id].name;
       } else if (eff.partner_report) {
-        const pir = pirById.get(first(c.pirs, (id) => pirById.get(id).issued <= t && pirById.get(id).deadline > t));
+        const pir = pirById.get(select(c.pirs, (id) => pirById.get(id).issued <= t && pirById.get(id).deadline > t));
         if (pir) {
           sim.tips.push({ t, pir: pir.id, text: eff.partner_report });
           Object.assign(values, { pir: pir.id, sector: world2.sectors[pir.sector].name });
         }
         ok = !!pir;
       }
-      if (!ok) return;
+      if (!ok) {
+        if (delayed) say(t, "white_event", ev.title, "Deferred event cancelled. No eligible recipient remains.", rulingFields(delayed));
+        return;
+      }
       sim.white.push({ ...ev, at: t, until: ev.duration ? until : null, values });
-      say(t, "white_event", ev.title, capital(fill(ev.text, values)), { severity: ev.kind === "support" ? "info" : "moderate", key: ev.key, end: ev.duration ? until : null, tag: ev.tag });
+      say(
+        t,
+        "white_event",
+        ev.title,
+        capital(fill(ev.text, values)) + (decision && !delayed ? rulingText(decision) : ""),
+        {
+          severity: ev.kind === "support" ? "info" : "moderate",
+          key: ev.key,
+          end: ev.duration ? until : null,
+          tag: ev.tag,
+          ...decision && rulingFields(decision)
+        }
+      );
     }
     const crews = makeCrews(world2, sim, {
       say,
@@ -4494,18 +5761,18 @@ ${story}`, { severity: "critical", side: "blue", asset: asset.id, pir: ac.pir.id
           if (!ac.landing) {
             const law = lawOf(asset), h = heightOf(ac, t);
             const descent = h > 0 && law.fastest_mps ? h * 1e3 / law.fastest_mps : 0;
-            const arrival = t + STEP * Math.max(0, Math.ceil(d / move - 1e-8) - 1, Math.ceil(descent / STEP));
-            let earliest = arrival;
+            const arrival2 = t + STEP * Math.max(0, Math.ceil(d / move - 1e-8) - 1, Math.ceil(descent / STEP));
+            let earliest = arrival2;
             if (!legacyWatch && ac.launchedAt != null && !ac.abort && t - ac.launchedAt <= FLIGHT.joinBy + 2 * STEP) {
               const circuit = earlyCircuit(world2, asset, ac, ac.launchedAt, t - STEP, ac.pir, sim.pirs);
               if (circuit) {
                 (ac.circuits ??= /* @__PURE__ */ new Map()).set(ac.launchedAt, circuit);
-                earliest = Math.max(arrival, ac.launchedAt + FLIGHT.circuit, Math.ceil(circuit.earliest / STEP) * STEP);
+                earliest = Math.max(arrival2, ac.launchedAt + FLIGHT.circuit, Math.ceil(circuit.earliest / STEP) * STEP);
               }
             }
             if (ac.launchedAt == null || earliest - ac.launchedAt >= FLIGHT.abandon) {
               ac.landing = runwaySlot(world2, sim, asset, t, earliest, STEP, true, ac.legacy);
-              if (earliest > arrival) ac.landing.circuit = true;
+              if (earliest > arrival2) ac.landing.circuit = true;
               sim.runwaySlots.push(ac.landing);
             }
           }
@@ -4768,10 +6035,31 @@ ${story}`, { severity: "critical", side: "blue", asset: asset.id, pir: ac.pir.id
         ac.engaged = { info, call };
       });
     }
+    function extend(e) {
+      const pir = pirById.get(e.pir);
+      if (!pir || pir.deadline >= duration) return;
+      const decision = log.command === 1 ? ruleExtension(world2, sim, log, e.t, pir, air) : null;
+      if (decision) {
+        say(
+          e.t,
+          "white_event",
+          `White Cell · ${pir.id} extension`,
+          decision.label + rulingText(decision),
+          { pir: pir.id, severity: "moderate", ...rulingFields(decision) }
+        );
+        if (decision.ruling === "deny") return;
+      }
+      pir.deadline = decision ? decision.option.deadline : Math.min(duration, pir.deadline + world2.meta.extension_hours * HOUR3);
+      pir.escalated = e.t;
+      pir.changes.push({ t: e.t, deadline: pir.deadline, why: "escalated" });
+    }
     for (const ev of world2.white_events) at(ev.t, (now) => white(ev, now));
-    for (const when of redReviews(world2)) at(when, review);
+    const scheduled = new Set(redReviews(world2));
+    if (!command) for (const when of scheduled) at(when, review);
     for (let t = 0; t <= duration; t += STEP) {
       if (stale || t >= nextEdge) refresh(t);
+      if (log.command === 1)
+        while (escalationIndex < escalations.length && escalations[escalationIndex].t < t) extend(escalations[escalationIndex++]);
       for (let i = 0; i < agenda.length; ) {
         if (agenda[i].t > t || t >= duration) {
           i++;
@@ -4781,14 +6069,14 @@ ${story}`, { severity: "critical", side: "blue", asset: asset.id, pir: ac.pir.id
         item.run(t);
         if (stale) refresh(t);
       }
-      while (escalationIndex < escalations.length && escalations[escalationIndex].t <= t) {
-        const e = escalations[escalationIndex++], pir = pirById.get(e.pir);
-        if (pir && pir.deadline < duration) {
-          pir.deadline = Math.min(duration, pir.deadline + world2.meta.extension_hours * HOUR3);
-          pir.escalated = e.t;
-          pir.changes.push({ t: e.t, deadline: pir.deadline, why: "escalated" });
+      if (command && t < duration) {
+        const trigger = command.next(t, watch.state.reports, signals, scheduled.has(t));
+        if (trigger) {
+          review(t, trigger);
+          if (stale) refresh(t);
         }
       }
+      while (escalationIndex < escalations.length && escalations[escalationIndex].t <= t) extend(escalations[escalationIndex++]);
       for (const ac of air.values()) {
         if ((ac.phase === "turnaround" || ac.phase === "repair") && t >= ac.readyAt) {
           ac.phase = "parked";
@@ -4863,6 +6151,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       }
     }
     for (const ac of air.values()) sim.aircraft.set(ac.asset.id, { asset: ac.asset, route: ac.route, timeline: ac.timeline, lostAt: ac.lostAt ?? null, sorties: ac.sorties, ...ac.circuits && { circuits: ac.circuits } });
+    applyWhiteMessages(sim, log);
     sim.done = true;
     return sim;
   }
@@ -5089,9 +6378,9 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       const risk = stationRisk(world2, sim, asset, pir, station, t, name);
       const closure = fx.denied.get(pir.sector);
       const onStation = name === "close" ? destination(station.centre, 0, station.radius) : station.centre;
-      const law = lawOf(asset), now = at.airborne ? departure.alt : 0, arrival = climbHeight(law, now, Math.max(0, eta - start2));
-      const height = { km: arrival, cruiseKm: law.cruise_km, cruiseAt: start2 + secondsToCruise(law, now), climbing: arrival < law.cruise_km - 1e-6 };
-      const from2 = { ...onStation, alt: arrival }, seen = { ...aimed, isar_target: pir.isar_identifies }, when = Math.min(eta, world2.duration);
+      const law = lawOf(asset), now = at.airborne ? departure.alt : 0, arrival2 = climbHeight(law, now, Math.max(0, eta - start2));
+      const height = { km: arrival2, cruiseKm: law.cruise_km, cruiseAt: start2 + secondsToCruise(law, now), climbing: arrival2 < law.cruise_km - 1e-6 };
+      const from2 = { ...onStation, alt: arrival2 }, seen = { ...aimed, isar_target: pir.isar_identifies }, when = Math.min(eta, world2.duration);
       const look = aircraftLook(world2, asset, from2, name, seen, when);
       const others = sensorsOf(asset).filter((x) => x.mode !== look.mode).map((x) => ({ mode: x.mode, label: x.label || MODE_TEXT[x.mode], look: aircraftLook(world2, asset, from2, name, seen, when, x.mode) }));
       const fuel = orbitFuel(asset, at.airborne ? at.launchedAt : start2, station, eta);
@@ -5272,12 +6561,13 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
         return shot;
       },
       updateShot(id, patch) {
-        const s = this.log.shots.find((x) => x.id === id);
-        if (s) {
-          Object.assign(s, patch);
-          this.save(false);
-        }
-        return s;
+        const i = this.log.shots.findIndex((x) => x.id === id);
+        if (i < 0) return;
+        const shot = this.log.shots[i], next = { ...shot, ...patch };
+        if ("finding" in patch) next.finding = recordFinding(this.log, shot, patch.finding);
+        this.log.shots[i] = next;
+        this.save(false);
+        return next;
       },
       fileReport(report) {
         this.log.reports.push(report);
@@ -5305,7 +6595,9 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
         return { ok: true };
       },
       reset() {
+        const { command, commandSeed } = this.log;
         this.log = EMPTY();
+        if (command === 1) Object.assign(this.log, { command, commandSeed });
         this.save();
       }
     };
@@ -5315,11 +6607,17 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
   function forgetGames() {
     games.clear();
   }
-  function shotsAt(game2, t, pirId) {
+  function shotsAt(game2, t, pirId, cutoff = Infinity) {
     const part = pirId && movingPart(game2.world, game2.world.pirs.find((p) => p.id === pirId))?.id;
-    return game2.log.shots.filter((s) => s.t <= t && (!pirId || s.pir === pirId || s.pir === part));
+    return game2.log.shots.filter((s) => s.t <= t && (!pirId || s.pir === pirId || s.pir === part) && (cutoff === Infinity || sequenceOf(s.id) < cutoff)).map((s) => shotAt(game2, s, t, cutoff));
   }
   var delivered = (shot, t) => !shot.bumped && shot.availableAt <= t;
+  function shotsAtFiling(game2, report) {
+    return shotsAt(game2, report.t, report.pir, sequenceOf(report.id));
+  }
+  function citedShots(game2, report, ordered = shotsAtFiling(game2, report)) {
+    return ordered.filter((s) => report.cites?.includes(s.id) && delivered(s, report.t));
+  }
   function reportsAt(game2, t, pirId) {
     return game2.log.reports.map((r, i) => [r, i]).filter(([r]) => r.t <= t && (!pirId || r.pir === pirId)).sort((a, b) => b[0].t - a[0].t || b[1] - a[1]).map(([r]) => r);
   }
@@ -5327,6 +6625,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     const pir = pirAt(game2.sim, pirId, t), window = world2.meta.extension_window_hours;
     const requests = game2.log.escalations.filter((e) => e.t <= t), used = requests.length;
     if (!pir) return { ok: false, why: "Unknown requirement" };
+    if (game2.log.command === 1 && (pir.of || pir.issued > t || !Number.isFinite(t))) return { ok: false, why: "Select an issued requirement." };
     if (used >= world2.meta.escalations) return { ok: false, why: "No escalations left this exercise" };
     if (requests.some((e) => e.pir === pirId)) return { ok: false, why: `${pirId} has already been escalated once` };
     if (t >= pir.deadline) return { ok: false, why: "LTIOV passed" };
@@ -5543,7 +6842,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       status: inReach.length === 1 ? `${inReach[0].asset.name} in reach` : `${inReach.length} in reach`,
       detail: inReach.map((x) => `${x.asset.name} has ${x.pir.id} in reach now`).join("; ") + "."
     } : upcoming ? { status: `next ${hhmm2(upcoming.t)}`, detail: `Nothing is in reach now. Next: ${upcoming.name} on ${upcoming.pir} at ${dtg(upcoming.t)}.` } : { status: "no access", detail: "No collector has an open requirement in reach or is en route to one." };
-    const shots = game2.log.shots.filter((s) => s.t <= t && !s.bumped), fresh = shots.filter((s) => delivered(s, t) && !s.finding), onOrder = shots.filter((s) => !delivered(s, t)).length;
+    const shots = shotsAt(game2, t).filter((s) => !s.bumped), fresh = shots.filter((s) => delivered(s, t) && !s.finding), onOrder = shots.filter((s) => !delivered(s, t)).length;
     const freshLive = live.filter((s) => fresh.some((x) => s.shots.some((y) => y.id === x.id)));
     const imagery = {
       status: fresh.length ? `${fresh.length} to exploit` : onOrder ? `${onOrder} on order` : "none waiting",
@@ -5608,11 +6907,11 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
   function collectorTask(world2, game2, asset, t, at = aircraftAt(game2.sim, asset.id, t)) {
     if (!at || at.lost) return null;
     const tick = Math.floor(t / STEP) * STEP;
-    const pending = game2.log.orders.findLast((o) => o.asset === asset.id && !o.crew && o.t > tick && o.t <= t);
-    if (pending) {
-      if (game2.sim.events.some((e) => e.kind === "fuel" && e.request === pending.id)) return { stage: "recall", detail: "Returning for fuel" };
-      if (pending.rtb) return { stage: "recall", detail: at.phase === "queued" ? "Launch cancellation requested" : "Recall requested" };
-      return { pir: pending.pir, profile: pending.profile, stage: "pending", detail: "Order accepted · starts " + hhmm2(tick + STEP) };
+    const pending2 = game2.log.orders.findLast((o) => o.asset === asset.id && !o.crew && o.t > tick && o.t <= t);
+    if (pending2) {
+      if (game2.sim.events.some((e) => e.kind === "fuel" && e.request === pending2.id)) return { stage: "recall", detail: "Returning for fuel" };
+      if (pending2.rtb) return { stage: "recall", detail: at.phase === "queued" ? "Launch cancellation requested" : "Recall requested" };
+      return { pir: pending2.pir, profile: pending2.profile, stage: "pending", detail: "Order accepted · starts " + hhmm2(tick + STEP) };
     }
     const pir = at.pir;
     if (!pir || !["queued", "transit", "station", "hold"].includes(at.phase)) return null;
@@ -5901,8 +7200,8 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       reply.available = [...fleet, ...sats].filter((a) => availableLook(w, sim(), a, p, t)).map((a) => a.id);
     }
     if (req.dialog === "plan" || req.dialog === "aircraft") {
-      const choices = req.dialog === "aircraft" ? [...live].sort((a, b) => a.priority - b.priority || a.deadline - b.deadline) : p && t < p.deadline ? [p] : [];
-      reply.routes = choices.flatMap((q) => planes.flatMap((a, i) => {
+      const choices2 = req.dialog === "aircraft" ? [...live].sort((a, b) => a.priority - b.priority || a.deadline - b.deadline) : p && t < p.deadline ? [p] : [];
+      reply.routes = choices2.flatMap((q) => planes.flatMap((a, i) => {
         if (req.dialog === "aircraft" && req.asset !== a.id) return [];
         const options = taskingOptions(w, sim(), fleet[i], q, t).map((o) => {
           const same = a.task?.pir === q.id && a.profile === o.profile;
@@ -6688,7 +7987,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     if (!req.weather || isRadar(req.mode)) return { pass };
     const point = req.field ? sight2?.flight : req;
     if (!Number.isFinite(point?.lat) || !Number.isFinite(point?.lon)) return { pass };
-    const { wind, rain, thunder } = conditions(world2, point, t, req.cover);
+    const { wind, rain, thunder } = conditions2(world2, point, t, req.cover);
     return { pass, wind: wind.speed, rain, thunder };
   }
 
@@ -6708,8 +8007,8 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     return toGeoAlong(free, free.yaw, Math.min(reachFrom(free.alt), groundRange(free.alt, free.pitch)));
   }
   var reachFrom = (alt) => Math.min(REACH, 400 + 0.6 * Math.sqrt(2 * EARTH2 * Math.max(0, alt)));
-  function toGeoAlong(place2, bearing3, metres) {
-    return toGeo(place2, Math.sin(bearing3 * RAD10) * metres, -Math.cos(bearing3 * RAD10) * metres);
+  function toGeoAlong(place2, bearing2, metres) {
+    return toGeo(place2, Math.sin(bearing2 * RAD10) * metres, -Math.cos(bearing2 * RAD10) * metres);
   }
   var drop = (metres) => metres * metres / (2 * EARTH2);
 
@@ -6780,11 +8079,11 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     const seconds = arriving ? t - a.movement.exit : a.movement.roll - 2 - t;
     const d = a.phase === "parked" ? length : a.speed < 11 && (arriving || seconds > 12) ? length - 6 * a.speed ** 2 / 11 : arriving ? 11 * seconds : seconds < 12 ? 11 * seconds ** 2 / 24 : 11 * (seconds - 6);
     const distance2 = native.length * Math.min(1, Math.max(0, d / length));
-    const pose3 = native.pose(distance2, 12);
+    const pose2 = native.pose(distance2, 12);
     return {
-      x: pose3.x,
-      y: pose3.z,
-      yaw: pose3.way * 180 / Math.PI + (arriving ? 0 : 180),
+      x: pose2.x,
+      y: pose2.z,
+      yaw: pose2.way * 180 / Math.PI + (arriving ? 0 : 180),
       wheelTravel: (arriving ? -1 : 1) * (native.length - distance2)
     };
   }
@@ -6816,8 +8115,8 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     if (!field || !lanes[field.id]) return [];
     return trafficAt(world2, sim, t, field.id).map((a) => {
       const { id, type, pitch, bank, gear, phase, agl, speed } = a;
-      const pose3 = ["taxi", "taxi-in", "parked"].includes(phase) ? ground(field, a, t) : runwayPose(field, a, t);
-      return { id, type, phase, ...pose3, pitch, bank, gear, agl, speed, offset: lightOffset(id) };
+      const pose2 = ["taxi", "taxi-in", "parked"].includes(phase) ? ground(field, a, t) : runwayPose(field, a, t);
+      return { id, type, phase, ...pose2, pitch, bank, gear, agl, speed, offset: lightOffset(id) };
     });
   }
 
@@ -6887,17 +8186,48 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     }
     return total ? along2 / total : 0;
   }
-  function ramp(f, field, stand) {
+  var basaLinks = [
+    [[98, -311], [80, -306], [60, -295], [46, -282], [37, -268], [34, -253]],
+    [[2474, -312], [2513, -311], [2531, -298], [2543, -286], [2552, -273], [2559, -253]]
+  ];
+  function withRunway(world2, asset, field, f) {
+    if (f.runway || f.phase !== "taxi-in") return f;
+    const wind = world2.weather?.flow ? steeringWind(world2.weather, asset.home.lat) : null;
+    return { ...f, runway: runwayInUse(field, wind).name };
+  }
+  function atDistance(f, old, points) {
+    const route2 = taxiPath2(points), d = progress(old, f.u, f.v) * route2.length;
+    const span2 = f.phase === "taxi-in" ? Math.min(18, 4 + 2 * d) : 18;
+    const p = route2.pose(d, span2);
+    return { x: p.x, y: p.z, yaw: p.way * 180 / Math.PI };
+  }
+  function arrival(f, field, stand, dir) {
+    const rw = field.runways[0], abort = f.movement.approach == null, air = AIRFRAMES[f.type];
+    const touch = abort ? wayOn(field, bayOf(field, dir, stand.index), dir).start : (dir > 0 ? rw.a : rw.b) + dir * AIM_POINT;
+    const stop = abort ? field.links[dir > 0 ? 1 : field.links.length - 2] - dir * 65 : touch + dir * (air.over ** 2 - FLIGHT.taxi ** 2) / (2 * air.brake);
+    const old = wayIn(field, stand, dir, touch, stop).points;
+    old[0] = [stop, rw.v];
+    return { old, start: stop - rw.a, abort, touch, stop };
+  }
+  function returnToStand(field, index, points) {
+    const basa = field.id === "BASA", lane = basa ? -311 : 276;
+    const sx = basa ? [230, 283, 449][index] : 405 + 61 * index, sy = basa ? -366 : 350;
+    const side2 = points.at(-1)[0] < sx ? -1 : 1, back = sy + field.side * 34;
+    points.push([sx + side2 * 29, lane], [sx + side2 * 29, back], [sx, back], [sx, sy]);
+  }
+  function peerGroundPose(f, field, stand) {
     const rw = field.runways[0], basa = field.id === "BASA", i = stand.index;
     const dir = f.runway === rw.low ? 1 : -1, low = dir > 0;
     const bay = bayOf(field, dir, i), [sx, sy] = basa ? [[230, 283, 449][i], -366] : [405 + 61 * i, 350];
     const bx = basa ? low ? 87 + 26 * i : 2513 - 26 * i : low ? 217 + 62 * i : 3405 - 62 * i;
     const by = basa ? -123.5 : 343, lane = basa ? -311 : 276;
-    const pose3 = ([x, y], yaw) => ({ x, y, yaw });
-    if (f.phase === "hold") return pose3([bx, by], bay.heading - field.bearing);
-    if (f.phase !== "taxi" && f.phase !== "taxi-in") return pose3([sx, sy], -90 * field.side);
+    const pose2 = ([x, y], yaw) => ({ x, y, yaw });
+    if (f.phase === "hold") return pose2([bx, by], bay.heading - field.bearing);
+    if (f.phase !== "taxi" && f.phase !== "taxi-in") return pose2([sx, sy], -90 * field.side);
     const head = [bx, by], tail = [sx, sy], link = low ? 38 : 2562;
-    const enter = basa ? [head, [bx - dir * 39, -84.5], [link, -84.5]] : [head, [bx - dir * 65, lane]];
+    const bend = basaLinks[low ? 0 : 1], slant = i === 2 ? 36 : 39;
+    const outer = !basa && !low && i === 0;
+    const enter = basa ? [head, [bx - dir * slant, by + slant], [link, by + slant]] : outer ? [head, [3426, 322], [3435, 301]] : [head, [bx - dir * 65, lane]];
     let old, points;
     if (f.phase === "taxi" && f.movement?.roll != null) {
       const way2 = wayOn(field, bay, dir);
@@ -6906,26 +8236,109 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       points.push([way2.start - rw.a, 0]);
     } else if (f.phase === "taxi") {
       old = wayToPad(field, stand, bay, dir).points;
-      points = basa ? [tail, [sx, lane], [bx + dir * 60, lane], [bx + dir * 40, -166], head] : [tail, [sx, lane], [bx + dir * 65, lane], head];
+      if (basa) {
+        const turn5 = i === 2 ? 7 : 20, entry = bx + dir * turn5;
+        points = [tail, [sx, lane], ...bend, [low ? 35 : 2560, -188], [entry, -188], [entry, by - turn5], head];
+      } else points = [tail, [sx, lane], [bx + dir * 65, lane], head];
     } else {
       if (f.movement?.down != null) {
-        const abort = f.movement.approach == null, air = AIRFRAMES[f.type];
-        const touch = abort ? wayOn(field, bay, dir).start : (low ? rw.a : rw.b) + dir * AIM_POINT;
-        const stop = abort ? field.links[low ? 1 : field.links.length - 2] - dir * 65 : touch + dir * (air.over ** 2 - FLIGHT.taxi ** 2) / (2 * air.brake);
-        old = wayIn(field, stand, dir, touch, stop).points;
-        old[0] = [stop, rw.v];
-        const exit = basa ? low !== abort ? 1654 : 948 : low ? 2139 : 1532;
-        points = [[stop - rw.a, 0], [exit, 0], [exit, lane]];
+        const leg = arrival(f, field, stand, dir);
+        old = leg.old;
+        const exit = basa ? low !== leg.abort ? 1654 : 948 : low ? 2139 : 1532;
+        points = [[leg.start, 0], [exit, 0], [exit, lane]];
       } else {
         old = wayFromPad(field, stand, bay, dir).points;
-        points = basa ? [...enter, [link, -253], [low ? 80 : 2513, lane]] : enter;
+        points = basa ? [...enter, ...bend.slice().reverse()] : enter;
+        if (outer) points.push([3435, lane]);
       }
-      const side2 = points.at(-1)[0] < sx ? -1 : 1, back = sy + field.side * 34;
-      points.push([sx + side2 * 29, lane], [sx + side2 * 29, back], [sx, back], tail);
+      returnToStand(field, i, points);
     }
-    const route2 = taxiPath2(points), d = progress(old, f.u, f.v) * route2.length;
-    const p = route2.pose(d, 18);
-    return { x: p.x, y: p.z, yaw: p.way * 180 / Math.PI };
+    return atDistance(f, old, points);
+  }
+  var rollOrigin = { BASA: 56.84, BAUTISTA: 35, ANDERSEN: 218 };
+  function abandoned(f, field, stand, dir) {
+    const origin = rollOrigin[field.id];
+    const { old, touch, stop } = arrival(f, field, stand, dir);
+    if (f.phase !== "taxi-in") {
+      let x = origin + dir * (f.u - touch);
+      if (f.phase === "roll" && f.movement.roll != null) {
+        const air = AIRFRAMES[f.type], duration = air.unstick / air.push;
+        const elapsed = f.t - f.movement.roll;
+        const last = FLIGHT.abortBefore + f.movement.taxi - f.movement.roll;
+        if (last > 0) {
+          const p = elapsed / duration;
+          const normal = origin + 29 * elapsed * p + (35 - origin) * p * p * (3 - 2 * p);
+          const blend = Math.max(0, Math.min(1, (elapsed - last) / 4));
+          x = normal + (x - normal) * blend * blend * (3 - 2 * blend);
+        }
+      }
+      return { x, y: 0, yaw: 0 };
+    }
+    const start2 = origin + dir * (stop - touch);
+    if (field.id === "BAUTISTA") return palawanReturn(f, old, start2, true);
+    const basa = field.id === "BASA", exit = basa ? 948 : 1532;
+    const points = [[start2, 0], [exit, 0], [exit, basa ? -311 : 276]];
+    returnToStand(field, stand.index, points);
+    return atDistance(f, old, points);
+  }
+  function taxiInView(world2, asset, flight) {
+    const field = fieldOf(asset.home);
+    if (!field || !flight) return;
+    const movement = flight.movement;
+    const rolling = flight.phase === "roll" || flight.phase === "rollout";
+    const abort = (rolling || flight.phase === "taxi-in") && movement?.lift == null && movement?.approach == null && (movement?.down != null || rolling && movement?.roll != null);
+    if (!abort && flight.phase !== "taxi-in") return;
+    const f = withRunway(world2, asset, field, flight), stand = standOf(world2, asset);
+    const dir = f.runway === field.runways[0].low ? 1 : -1;
+    if (abort) return abandoned(f, field, stand, dir);
+    if (f.movement?.down == null) {
+      const old2 = wayFromPad(field, stand, bayOf(field, dir, stand.index), dir).points;
+      if (field.id === "BASA") return atDistance(f, old2, [[36.42, -100], [36.67, -84], [65, -88], [65, -138]]);
+      if (field.id === "ANDERSEN") return atDistance(f, old2, [
+        [112, 130.31],
+        [166, 71.07],
+        [195, 0],
+        [-150, 0],
+        [-151, 143],
+        [-137, 185],
+        [-117, 214],
+        [-89, 238],
+        [-62, 253],
+        [-30, 265],
+        [4, 276],
+        [376, 276],
+        [376, 384],
+        [405, 384],
+        [405, 350]
+      ]);
+      return atDistance(f, old2, [[-17.81, -109], [-17.68, -95], [-51, -95], [-51, -127]]);
+    }
+    if (field.id !== "BAUTISTA") return peerGroundPose(f, field, stand);
+    const { old, start: start2 } = arrival(f, field, stand, dir);
+    return palawanReturn(f, old, start2, dir > 0);
+  }
+  function palawanReturn(f, old, start2, forward) {
+    if (start2 < 547) return atDistance(f, old, [
+      [start2, 0],
+      [547, 0],
+      [564, -4],
+      [577, -14],
+      [585, -31],
+      [586, -180],
+      [586, -224]
+    ]);
+    const points = [[start2, 0]];
+    if (forward) points.push(
+      [start2 + 24, 0],
+      [start2 + 72, 12],
+      [start2 + 87, 12],
+      [start2 + 99, 0],
+      [start2 + 87, -12],
+      [start2 + 72, -12],
+      [start2 + 14, 0]
+    );
+    points.push([618, 0], [600, -9], [592, -18], [585, -31], [586, -180], [586, -224]);
+    return atDistance(f, old, points);
   }
   var radius = { F16: 8, F22: 10, F35: 8, E3: 24, KC130: 21, C17: 27, MQ9: 10, MQ4: 20, RQ4: 20, RQ170: 6, RQ180: 20 };
   function fieldBlue(world2, sim, t, own, visitors2) {
@@ -6937,7 +8350,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       const asset = world2.assets.find((a) => a.id === f.id);
       const [u, v] = f.ground ? [f.u, f.v] : fieldPoint(field, asset.home, f);
       const dock = f.ground && !["roll", "rollout", "lineup"].includes(f.phase);
-      const pos = dock && field.id !== "BAUTISTA" ? ramp(f, field, standOf(world2, asset)) : { x: u - rw.a, y: v - rw.v, yaw: f.heading - field.bearing };
+      const pos = dock && field.id !== "BAUTISTA" ? peerGroundPose(withRunway(world2, asset, field, f), field, standOf(world2, asset)) : { x: u - rw.a, y: v - rw.v, yaw: f.heading - field.bearing };
       const { id, type, phase, agl, gear, pitch, bank } = f;
       const overlaps = (a) => Math.abs(a.agl - agl) < 10 && Math.hypot(a.x - pos.x, a.y - pos.y) < radius[type] + radius[a.type] + 2;
       if (visitors2.some(overlaps) || rows.some(overlaps)) continue;
@@ -7186,7 +8599,14 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     const site = aim.cue ? Math.max(aim.cue.extent_m * shape / 4, estimate3 ? Math.min(AIM.wide[kind], AIM.cover * estimate3.radiusKm * 1e3 * Math.max(1, size.width / size.height)) : 0) : 0;
     const away = aim.cue ? km(aim.point, aim.cueAt) * 1e3 : Infinity;
     const self = aim.cue ? site * (AIM.idle[kind] / site) ** smooth3(away / (0.45 * AIM.idle[kind])) : AIM.idle[kind];
-    const narrowest = Math.min(look.gsd / 3 * size.width, AIM.wide[kind]), shown = Math.max(narrowest, Math.min(AIM.wide[kind], field ?? self));
+    let finest = look.gsd;
+    if (!orbital && chosen) {
+      for (const sensor of sensorsOf(source2)) {
+        const other = sensorLook(world2, sensor, look, look.sun, !!chosen.pir.isar_identifies);
+        if (other.ok) finest = Math.min(finest, other.gsd);
+      }
+    }
+    const narrowest = Math.min(finest / 3 * size.width, AIM.wide[kind]), shown = Math.max(narrowest, Math.min(AIM.wide[kind], field ?? self));
     const extent = Math.max(aim.cue ? aim.cue.extent_m : 0, shown * 4 / shape), fx = effectsAt(sim, t);
     return {
       ok: true,
@@ -7214,10 +8634,6 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
         orbital,
         extent,
         zoom: extent * shape / (4 * shown),
-        // A stand-off orbit can cover all headings while its bearing from
-        // the target changes only a few degrees. The display follows the
-        // route tangent, independent of the antenna's look direction.
-        radarTrack: !orbital && isRadar(look.mode) ? aim.heading : void 0,
         flare: chosen && look.dazzle ? { ...aim.cueAt } : null,
         // camouflage is laid against the eye and the camera; a radar sees through it
         scenes: world2.pirs.map((pir) => ({ pir, ccd: !isRadar(look.mode) && fx.ccd.has(pir.sector) && !!pir.deceivable }))
@@ -7237,6 +8653,9 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     const from2 = aim.from, sunHere = sunElevation(from2.lat, from2.lon, Date.parse(world2.epoch) + t * 1e3), profile = aim.profile;
     const day = sunHere > FREE.twilight, mode = wanted || (day && sensorFor(source2, "EO") ? "EO" : sensorFor(source2, "IR") ? "IR" : "EO");
     const lens = lensOf(turretOf(source2, mode), size.width), clamp3 = (v, a, b) => Math.max(a, Math.min(b, v));
+    for (const sensor of sensorsOf(source2)) {
+      if (!isRadar(sensor.mode)) lens.narrowest = Math.min(lens.narrowest, lensOf(sensor, size.width).narrowest);
+    }
     if (gaze.locked) gaze = { ...gaze, yaw: aim.heading, pitch: 0 };
     const free = { lat: from2.lat, lon: from2.lon, alt: from2.alt * 1e3, yaw: (gaze.yaw % 360 + 360) % 360, pitch: clamp3(gaze.pitch, LIMITS.down, LIMITS.up), fov: clamp3(gaze.fov, lens.narrowest, lens.widest), ifov: lens.ifov };
     const at = anchorOf(free), base = lookFrom(world2, source2, from2, mode, at, t, profile), fx = effectsAt(sim, t);
@@ -7295,7 +8714,9 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       jam: done.jam || 0,
       flare: done.dazzle ? { lat: ref.lat, lon: ref.lon } : null,
       frameId: shot.frame || null,
-      radarTrack: shot.radarTrack,
+      // Older radar frames were rotated to the flight track or, before that,
+      // north-up. Never rotate their stored pixels or regrade their evidence.
+      radarTrack: radar2 && !shot.orbital && shot.projection !== "oblique" ? shot.radarTrack ?? 0 : void 0,
       extent: shot.extent,
       zoom: shot.crop.zoom,
       cropX: shot.crop.x || 0,
@@ -7327,11 +8748,17 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
   };
   var signed = (x) => (x % 360 + 540) % 360 - 180;
   var degrees = 180 / Math.PI;
-  var bearing2 = (p) => Math.atan2(p.y + 68, p.x - 35) * degrees - 90;
+  var pad = {
+    BASA: [36.42, -100, 1.28, 81],
+    BAUTISTA: [-17.81, -109, 0.81, 83],
+    ANDERSEN: [112, 130.31, 54, -59.24]
+  };
   var start = (a) => a.movement.approach ?? a.movement.taxi;
   function followTraffic(world2, sim, t, source2, point, poses) {
     if (!["hold", "parked"].includes(point.phase) || !poses.length) return;
     const base = source2.home.id, move = flightAt(world2, sim, source2, t)?.movement;
+    const [x, y, dx, dy] = pad[base];
+    const bearing2 = (p) => (Math.atan2(p.y - y, p.x - x) - Math.atan2(dy, dx)) * degrees;
     const untilTaxi = (move?.release ?? move?.taxi ?? Infinity) - t;
     const turn5 = ease(untilTaxi / 12), pullback = ease((untilTaxi - 12) / 6);
     const traffic = trafficAt(world2, sim, t, base).sort((a, b) => start(b) - start(a));
@@ -7340,10 +8767,10 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     for (const a of traffic) {
       const active = visitorActivity(a, t), p = poses.find((o) => o.id === a.id);
       if (!active || !p) continue;
-      const d = Math.hypot(p.x - 35, p.y + 68);
+      const d = Math.hypot(p.x - x, p.y - y);
       if (d >= 3500) continue;
-      const arrival = ease((t - (a.movement.down ?? Infinity) + 20) / 20);
-      const weight = ease((3500 - d) / (1300 - 950 * arrival)) * active;
+      const arrival2 = ease((t - (a.movement.down ?? Infinity) + 20) / 20);
+      const weight = ease((3500 - d) / (1300 - 950 * arrival2)) * active;
       const fighter = /^F/.test(a.type);
       const proximity = 2 * Math.atan2(fighter ? 17 : 34, d) * degrees;
       const lock = ease((d - 130) / 230);
@@ -7535,9 +8962,9 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     if (details) {
       const reaper = fleet.find((a) => a.profiles.close && !a.profiles.standoff);
       const hale = fleet.find((a) => a.profiles.standoff);
-      const choices = [reaper, hale, ...fleet.filter((a) => a.profiles.close && a.susceptibility < 0.5)];
+      const choices2 = [reaper, hale, ...fleet.filter((a) => a.profiles.close && a.susceptibility < 0.5)];
       for (const p of targetsAt(sim, t).filter((p2) => p2.deadline > t)) {
-        const levels = choices.map((a, i) => {
+        const levels = choices2.map((a, i) => {
           const profile = i === 1 ? "standoff" : "close";
           const row = a && taskingOptions(world2, sim, a, p, t).find((o) => o.profile === profile);
           return { name: a?.name, profile, p: row?.risk?.p };
@@ -7566,6 +8993,13 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     WITHHOLD: { label: "Withhold", help: "Close the requirement without an answer. Honest when the imagery supports nothing." },
     ESCALATE: { label: "Request LTIOV extension", help: "Uses one of two escalations: the LTIOV moves four hours later. Available in the last three hours before the LTIOV." }
   };
+  function actionsFor(game2) {
+    if (game2.log.command !== 1) return ACTIONS;
+    return { ...ACTIONS, ESCALATE: {
+      ...ACTIONS.ESCALATE,
+      help: "Uses one request. White Cell may grant all or part of the extension, or deny it."
+    } };
+  }
   var LIMITS2 = {
     cloud: "Cloud obscured part of the target at time over target",
     oblique: "Low elevation angle: features are foreshortened and partly masked",
@@ -7578,7 +9012,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     degraded: "Sensor degraded by dazzle or jamming during the collection",
     pending: "Further imagery is ordered and not yet delivered"
   };
-  function applicableLimits(pir, shots, t, pending = 0) {
+  function applicableLimits(pir, shots, t, pending2 = 0) {
     const out = /* @__PURE__ */ new Set();
     for (const s of shots) {
       if (!isRadar(s.mode) && (s.cloud > 0.25 || (s.visible ?? 1) < 0.85)) out.add("cloud");
@@ -7592,7 +9026,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     const needs = { identify: 1, classify: 2, target: 3 }[pir.level];
     if (shots.length && !shots.some((s) => !isRadar(s.mode) && ["low", "medium", "high", "very_high"].indexOf(tierOf(s.gsd)) >= needs)) out.add("coarse");
     if (new Set(shots.map((s) => s.asset)).size === 1) out.add("single");
-    if (pending) out.add("pending");
+    if (pending2) out.add("pending");
     return out;
   }
   var DUE_SOON = 6 * 3600;
@@ -7614,6 +9048,22 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
   }
   function reportType(version) {
     return version <= 1 ? ["IPIR", "INITIAL PHASE INTERPRETATION REPORT (FIRST PHASE)"] : ["SUPIR", "SUPPLEMENTAL INTERPRETATION REPORT"];
+  }
+  function dispatchContext(game2, pir, t) {
+    const sent = reportsAt(game2, t, pir).filter((r) => r.action === "DISSEMINATE" || r.action === "QUALIFY");
+    const failed = sent[0]?.delivery.status === "failed_channel_down" ? sent[0] : null;
+    const previous = sent.find((r) => r.delivery.status === "delivered");
+    const version = sent.length + 1;
+    const [type, title] = reportType(previous ? version : 1);
+    const number = String(previous?.version).padStart(3, "0");
+    const status = !previous ? "Initial report on this requirement." : previous.delivery.at > t ? `Supersedes report ${number}, still in transit.` : `Supplements and supersedes report ${number} on this requirement.`;
+    return {
+      version,
+      type,
+      title,
+      retryOf: failed?.id,
+      status: (failed ? `Retransmission. ${failed.id} was not delivered. ` : "") + status
+    };
   }
   function partOfShot(world2, shot) {
     if (world2.meta.moving_targets) {
@@ -7640,8 +9090,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
   }
   function compose(world2, game2, draft2, t) {
     const pir = pirAt(game2.sim, draft2.pir, t), sector = world2.sectors[pir.sector];
-    const version = draft2.version ?? reportsAt(game2, t, pir.id).filter((r) => r.action !== "ESCALATE" && r.action !== "WITHHOLD").length + 1;
-    const [, long] = reportType(version);
+    const { version, title, status } = dispatchContext(game2, pir.id, t);
     const head = [world2.meta.classification, precedence(pir, t, world2), "DTG: " + dtg(t), "FM: FORWARD GEOINT CELL, LUZON", "TO: INDOPACOM JIOC // J2"];
     const ref = `REF: ${pir.id}. ${pir.question} (LTIOV ${dtg(pir.deadline)})`;
     const estimate3 = pir.aim?.(t);
@@ -7661,12 +9110,12 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       ref,
       `1. REQUEST. Extend the latest time information is of value by ${world2.meta.extension_hours} hours, to ${dtg(Math.min(world2.duration, pir.deadline + world2.meta.extension_hours * 3600))}.`,
       `2. JUSTIFICATION. ${comment}`,
-      "3. COLLECTION. Collection against this requirement continues through the extension."
+      game2.log.command === 1 ? "3. COLLECTION. The current deadline stands unless White Cell grants an extension." : "3. COLLECTION. Collection against this requirement continues through the extension."
     ].join("\n");
-    const cited = game2.log.shots.filter((s) => (draft2.cites || []).includes(s.id));
+    const cited = shotsAt(game2, t, pir.id).filter((s) => delivered(s, t) && draft2.cites?.includes(s.id));
     const cert = CERTAINTY[draft2.certainty], channel = world2.comms.channels[draft2.channel];
     const limits = [...(draft2.limits || []).map((id) => LIMITS2[id]), (draft2.limitsText || "").trim()].filter(Boolean);
-    const lines2 = [...head, "VIA: " + (channel?.name || "(channel not chosen)"), `SUBJ: ${long} ${String(version).padStart(3, "0")} // ${pir.id} // ${place2}`, ref];
+    const lines2 = [...head, "VIA: " + (channel?.name || "(channel not chosen)"), `SUBJ: ${title} ${String(version).padStart(3, "0")} // ${pir.id} // ${place2}`, ref];
     lines2.push("1. SUMMARY. " + (cert ? draft2.certainty + ". " : "(certainty not chosen) ") + (READINGS[draft2.reading]?.summary || "(interpretation not chosen)") + (draft2.action === "QUALIFY" ? " Reported with the limitations in paragraph 5." : ""));
     lines2.push("2. IMAGERY AND SOURCES.");
     lines2.push(...cited.length ? cited.map((s, i) => `   ${String.fromCharCode(65 + i)}. ${sourceLine(world2, s, t)}`) : ["   NONE CITED. This report rests on no source."]);
@@ -7674,7 +9123,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     lines2.push(...cited.length ? cited.map((s, i) => `   ${String.fromCharCode(65 + i)}. ${findingLine(s)}`) : ["   Nothing observed."]);
     lines2.push("4. ANALYST COMMENT (judgment, not observation). " + (cert ? `Assessed with ${cert.icd}. ` : "") + comment);
     lines2.push("5. LIMITATIONS AND GAPS. " + (limits.length ? limits.join(". ") + "." : "None stated."));
-    lines2.push("6. STATUS. " + (version <= 1 ? "Initial report on this requirement." : `Supplements and supersedes report ${String(version - 1).padStart(3, "0")} on this requirement.`));
+    lines2.push("6. STATUS. " + status);
     return lines2.join("\n");
   }
   function draftProblems(world2, game2, draft2, t) {
@@ -7687,8 +9136,9 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       return out;
     }
     if (draft2.action === "WITHHOLD") return out;
-    const held = game2.log.shots.filter((s) => (draft2.cites || []).includes(s.id));
+    const held = shotsAt(game2, t, pir.id).filter((s) => draft2.cites?.includes(s.id));
     if (!held.length) out.push("Cite the imagery this report rests on.");
+    if (held.length !== (draft2.cites?.length || 0)) out.push("Check the imagery held on this requirement.");
     if (held.some((s) => !delivered(s, t))) out.push("A cited image has not been delivered yet.");
     if (held.some((s) => !s.finding)) out.push("Exploit every cited image first: record what it shows.");
     if (!READINGS[draft2.reading]) out.push("State what the imagery shows about the question.");
@@ -7708,21 +9158,21 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       const report2 = game2.fileReport({ id: game2.nextId("RPT"), pir: pir.id, t, action: "ESCALATE", comment: draft2.comment.trim(), text, delivery: { status: "delivered", at: t } });
       return { ok: true, report: report2, deadline: pirAt(game2.sim, pir.id, t).deadline };
     }
-    const prior = reportsAt(game2, t, pir.id).filter((r) => r.action === "DISSEMINATE" || r.action === "QUALIFY").length;
-    const version = prior + 1, [short] = reportType(version);
+    const { version, type, retryOf } = dispatchContext(game2, pir.id, t);
     const report = {
       id: game2.nextId("RPT"),
       pir: pir.id,
       t,
       action: draft2.action,
       version,
-      type: short,
+      type,
       comment: draft2.comment.trim(),
       deadline: pir.deadline
     };
     if (draft2.action === "WITHHOLD") {
       Object.assign(report, { delivery: { status: "withheld", at: t } });
     } else {
+      if (retryOf) report.retryOf = retryOf;
       const channel = channelsAt(world2, game2.sim, t).find((c) => c.id === draft2.channel);
       const at = t + channel.delay;
       Object.assign(report, {
@@ -7735,468 +9185,8 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
         delivery: channel.up ? { status: "delivered", at, onTime: at <= pir.deadline } : { status: "failed_channel_down", at: null, onTime: false, cause: channel.cause }
       });
     }
-    report.text = compose(world2, game2, { ...draft2, version }, t);
+    report.text = compose(world2, game2, draft2, t);
     return { ok: true, report: game2.fileReport(report) };
-  }
-
-  // src/target-data.js
-  var UNDETERMINED = "Not determinable from this image";
-  var MOTION = {
-    observables: [
-      { id: "course", level: "identify", prompt: "Course", options: [...COMPASS, NO_COURSE] },
-      { id: "speed", level: "identify", prompt: "Speed", options: SPEEDS.map((s) => s[0]) }
-    ],
-    keys: [
-      ["Course from one image", "Lay the measuring tool along a hull from stern to bow and read its bearing; the wake trails astern. A formation steers one course."],
-      ["Speed from one image", "Behind a hull under way the transverse waves of the wake lie one wavelength apart: 2πV²/g, about 11 m at 8 kt, 38 m at 15 kt, 106 m at 25 kt. Measure crest to crest along the track, in an image fine enough to show the crests. No wake at all: stopped or drifting."],
-      ["Course and speed made good", "Two fixes on the subject from exposures twenty minutes to three hours apart: the bearing and the distance between them over the time between them."]
-    ]
-  };
-  function worksheetFor(pir, moving = false) {
-    if (pir.parts) {
-      const spec2 = PARTED[pir.key], id = pir.parts.moving.id;
-      return { ...spec2, parts: partWords(pir), observables: [...spec2.observables, ...MOTION.observables.map((o) => ({ ...o, part: id }))], keys: [...spec2.keys, ...MOTION.keys] };
-    }
-    const spec = TARGETS[pir.key];
-    return moving ? { ...spec, observables: [...spec.observables, ...MOTION.observables], keys: [...spec.keys, ...MOTION.keys] } : spec;
-  }
-  var partWords = (pir) => pir.parts ? { [pir.parts.fixed.id]: pir.parts.fixed.name, [pir.parts.moving.id]: pir.parts.moving.name } : null;
-  var TARGETS = {
-    AMPHIB: {
-      place: "East pier and hardstand, Yulin Naval Base",
-      observables: [
-        {
-          id: "count",
-          level: "detect",
-          prompt: "Large hulls alongside the east pier",
-          options: ["None", "One or two", "Three or four", "Five or more"],
-          truth: { true: 2, benign: 2, different: 2 }
-        },
-        {
-          id: "type",
-          level: "identify",
-          prompt: "Hull type, by length and deck layout",
-          options: ["Amphibious assault ships", "Roll-on/roll-off ferries and a hospital ship", "Minelayers and ammunition auxiliaries", "Destroyers or frigates"],
-          truth: { true: 0, benign: 1, different: 2 }
-        },
-        {
-          id: "activity",
-          level: "classify",
-          prompt: "Activity on the hardstand",
-          options: ["Military vehicles staged in rows", "Buses and crowds on foot", "Cylindrical objects on rail cradles being craned aboard", "Hardstand empty"],
-          truth: { true: 0, benign: 1, different: 2 }
-        }
-      ],
-      keys: [
-        ["Amphibious assault ship", "230 to 250 m. Flat flight deck the full length, island to starboard, helicopter spots, square stern with a well-dock gate."],
-        ["Roll-on/roll-off ferry", "170 to 200 m. White hull, tall boxy superstructure the full length, stern ramp, funnel aft."],
-        ["Hospital ship", "About 180 m. White hull, red crosses on the deck and sides."],
-        ["Minelayer", "100 to 130 m. Grey. Mine rails running to the stern, a crane amidships."],
-        ["Ammunition auxiliary", "110 to 130 m. Grey. Cargo kingposts and a clear working deck."]
-      ]
-    },
-    SORTIE: {
-      place: "East pier, basin and harbour mouth, Yulin Naval Base",
-      observables: [
-        {
-          id: "pier",
-          level: "detect",
-          prompt: "Large hulls alongside the east pier",
-          options: ["None: the pier is empty", "One or two", "Three or four"],
-          truth: { true: 0, benign: 0, different: 2 }
-        },
-        {
-          id: "where",
-          level: "identify",
-          prompt: "Where the large ships are",
-          options: ["At sea south of the harbour mouth, in column", "On moorings inside the breakwater", "Still alongside the pier"],
-          truth: { true: 0, benign: 1, different: 2 }
-        },
-        {
-          id: "sea",
-          level: "identify",
-          prompt: "Vessels under way outside the harbour mouth",
-          options: ["Four large ships, long wakes, heading south", "None", "A column of eight small fast craft"],
-          truth: { true: 0, benign: 1, different: 2 }
-        }
-      ],
-      keys: [
-        ["Large ship under way", "200 m and more. A long white wake; the bow wave shows the heading."],
-        ["Ship on a storm mooring", "No wake. Lies to a buoy inside the breakwater, often with awnings rigged."],
-        ["Fast attack craft", "About 43 m. A short hull with a wake several times its own length at speed."]
-      ]
-    },
-    SUBS: {
-      place: "Ballistic-missile submarine piers, Yulin submarine base",
-      observables: [
-        {
-          id: "berths",
-          level: "detect",
-          prompt: "Occupied berths at the four ballistic-missile submarine piers",
-          options: ["Two of four", "Three of four", "All four", "None"],
-          truth: { true: 0, benign: 0, different: 2 }
-        },
-        {
-          id: "docks",
-          level: "classify",
-          prompt: "The dry docks on the north side",
-          options: ["Empty, gates open", "Two hulls in dock, staging rigged, gates shut"],
-          truth: { true: 0, benign: 1, different: 0 }
-        },
-        {
-          id: "attack",
-          level: "classify",
-          prompt: "The attack-submarine piers to the south-west",
-          options: ["Three hulls alongside", "Empty; a tender is leaving its berth"],
-          truth: { true: 0, benign: 0, different: 1 }
-        }
-      ],
-      keys: [
-        ["Ballistic-missile submarine", "About 135 m. A raised missile deck aft of the sail, with two rows of hatches."],
-        ["Nuclear attack submarine", "About 110 m. Slender, no raised deck."],
-        ["Hull in dry dock", "The dock floor is dry and grey, the gate is shut and staging surrounds the hull."]
-      ]
-    },
-    RADARS: {
-      place: "North spit, Fiery Cross Reef",
-      observables: [
-        {
-          id: "pads",
-          level: "detect",
-          prompt: "New construction on the north spit",
-          options: ["No new construction", "Two new cleared pads with structures", "Four or more new pads"],
-          truth: { true: 1, benign: 1, different: 1 }
-        },
-        {
-          id: "revet",
-          level: "classify",
-          prompt: "The pads",
-          options: ["Revetted: earth berms on three sides", "Open, no revetment"],
-          truth: { true: 0, benign: 1, different: 0 }
-        },
-        {
-          id: "what",
-          level: "target",
-          prompt: "What stands on the pads",
-          options: [
-            "Shelters carrying rotating flat-array antennas, with cable trenches",
-            "A radome on a mast, and a plant with storage tanks",
-            "Wheeled transporter-launchers with canisters elevated"
-          ],
-          truth: { true: 0, benign: 1, different: 2 }
-        }
-      ],
-      keys: [
-        ["Air-search radar", "A shelter of about 12 m carrying a flat rectangular array about 10 m wide; cable trenches lead to a generator hut."],
-        ["Weather radar", "A single white radome of about 6 m on a mast or small building. No revetment."],
-        ["Desalination plant", "A long low building with a row of cylindrical storage tanks."],
-        ["Anti-ship missile launcher", "A wheeled vehicle of about 12 m with a canister pack raised at the rear; a reload vehicle near by."]
-      ]
-    },
-    FIGHTERS: {
-      place: "Airfield apron, Fiery Cross Reef",
-      observables: [
-        {
-          id: "count",
-          level: "detect",
-          prompt: "Aircraft-sized objects on the apron",
-          options: ["None", "One to four", "Five to eight", "More than eight"],
-          truth: { true: 2, benign: 2, different: 2 }
-        },
-        {
-          id: "type",
-          level: "classify",
-          prompt: "What the objects are",
-          options: ["Swept-wing fighters", "Decoys: no undercarriage shadow, some collapsed", "Large straight-wing uncrewed aircraft"],
-          truth: { true: 0, benign: 1, different: 2 }
-        },
-        {
-          id: "support",
-          level: "classify",
-          prompt: "Ground support on the apron",
-          options: ["Fuel bowsers and weapons trolleys alongside", "None", "Control vans with satellite dishes"],
-          truth: { true: 0, benign: 1, different: 2 }
-        }
-      ],
-      keys: [
-        ["Fighter", "About 22 m long, 15 m span. Swept wing, twin fins. Casts a shadow with a gap beneath: it stands on its undercarriage."],
-        ["Inflatable decoy", "The same outline lying flat on the apron: its shadow touches it all round. Sags or collapses in wind."],
-        ["Strike drone", "About 11 m long, 20 m span. Long straight wing, slender fuselage, V tail."]
-      ]
-    },
-    COMBATANTS: {
-      place: "Mid-strait, Bashi Channel",
-      observables: [
-        {
-          id: "count",
-          level: "detect",
-          prompt: "Vessels in company, southbound",
-          options: ["None", "Two", "Three or more"],
-          truth: { true: 1, benign: 1, different: 1 }
-        },
-        {
-          id: "type",
-          level: "identify",
-          prompt: "What they are, by length and outline",
-          options: ["Two warships of 130 to 160 m", "A ship of about 140 m with a small vessel of under 50 m", "An auxiliary leading a low, narrow hull of about 75 m"],
-          truth: { true: 0, benign: 1, different: 2 }
-        },
-        {
-          id: "class",
-          level: "classify",
-          prompt: "Identifying features",
-          options: [
-            "Gun forward, missile cells, mast, flight deck aft: destroyers",
-            "Large stern sheave and cable tanks: a cable ship, with a tug",
-            "Cranes and a surfaced submarine with a sail: a tender and a submarine"
-          ],
-          truth: { true: 0, benign: 1, different: 2 }
-        }
-      ],
-      keys: [
-        ["Destroyer", "About 157 m, beam 17 m. Gun forward, a dark grid of missile cells, an integrated mast, a flight deck aft."],
-        ["Cable-laying ship", "About 140 m. White and blue. A large sheave over the stern, circular cable tanks, a helideck forward."],
-        ["Tug", "Under 40 m, broad for its length."],
-        ["Submarine tender", "About 150 m. Grey auxiliary with heavy cranes amidships."],
-        ["Diesel submarine, surfaced", "About 75 m, beam 8 m. Black, low in the water, a sail, a narrow wake."]
-      ]
-    },
-    BARRIER: {
-      place: "Northern entrance, Bashi Channel",
-      observables: [
-        {
-          id: "line",
-          level: "detect",
-          prompt: "A line of objects on the water",
-          options: ["A line of small objects with two vessels at one end", "No line: two small craft working back and forth"],
-          truth: { true: 0, benign: 0, different: 1 }
-        },
-        {
-          id: "what",
-          level: "classify",
-          prompt: "What the objects are",
-          options: ["Rectangular pontoons, linked end to end", "Circular pens, in a string under tow", "No floating objects; spheres on the craft's stern racks"],
-          truth: { true: 0, benign: 1, different: 2 }
-        },
-        {
-          id: "across",
-          level: "classify",
-          prompt: "How it lies",
-          options: ["Across the entrance, anchored at the shore", "Along the channel, moving with its tow", "Nothing lies across the entrance"],
-          truth: { true: 0, benign: 1, different: 2 }
-        }
-      ],
-      keys: [
-        ["Barrier pontoon", "A rectangle of about 12 by 4 m. Linked end to end in a straight line, anchored at one shore."],
-        ["Aquaculture pen", "A ring of about 28 m. Towed in a string by small tenders; each leaves a wake."],
-        ["Minelaying craft", "About 18 m. A rack of spheres at the stern; a slow, regular track across the channel."]
-      ]
-    },
-    MILITIA: {
-      place: "Lee of the bank, Scarborough Shoal",
-      observables: [
-        {
-          id: "count",
-          level: "detect",
-          prompt: "Small vessels on the lee side of the bank",
-          options: ["Fewer than ten", "About twenty", "About forty", "More than sixty"],
-          truth: { true: 2, benign: 2, different: 2 }
-        },
-        {
-          id: "pattern",
-          level: "identify",
-          prompt: "How they lie",
-          options: ["Rafted hull to hull in three tight clusters", "Anchored singly, scattered"],
-          truth: { true: 0, benign: 1, different: 0 }
-        },
-        {
-          id: "what",
-          level: "classify",
-          prompt: "What they are",
-          options: [
-            "Steel trawlers of one type, no nets, some with covered deck cargo",
-            "Mixed fishing boats with nets and floats on deck",
-            "Trawlers rafted round grey craft with canister launchers"
-          ],
-          truth: { true: 0, benign: 1, different: 2 }
-        }
-      ],
-      keys: [
-        ["Militia trawler", "About 50 m. Steel hull, one type throughout, clean decks with no nets; rafts up in clusters."],
-        ["Fishing boat", "20 to 40 m. Wood or steel, mixed colours; nets and orange floats on deck."],
-        ["Missile boat", "About 43 m, beam 12 m. Twin hulls, grey-blue, box launchers aft."]
-      ]
-    },
-    SAG: {
-      place: "East of Scarborough Shoal",
-      observables: [
-        {
-          id: "count",
-          level: "detect",
-          prompt: "Large vessels in the group",
-          options: ["One or two", "Four", "Six or more"],
-          truth: { true: 1, benign: 1, different: 1 }
-        },
-        {
-          id: "move",
-          level: "identify",
-          prompt: "What they are doing",
-          options: ["Under way in a loose formation, wakes", "Drifting, no wakes, headings random", "Stopped in pairs with small craft alongside"],
-          truth: { true: 0, benign: 1, different: 2 }
-        },
-        {
-          id: "type",
-          level: "identify",
-          prompt: "What they are, by length and outline",
-          options: [
-            "One warship of about 180 m and three of about 130 m",
-            "Four merchant ships of 190 to 225 m with deck cranes",
-            "Replenishment ships and tankers of about 180 m"
-          ],
-          truth: { true: 0, benign: 1, different: 2 }
-        }
-      ],
-      keys: [
-        ["Cruiser", "About 180 m, beam 20 m. Two large fields of missile cells, an integrated mast, a hangar and flight deck aft."],
-        ["Frigate", "About 134 m, beam 16 m. Gun, a small field of missile cells, a flight deck aft."],
-        ["Bulk carrier", "190 to 225 m, beam 32 m. A long deck of hatch covers, cranes between them, the bridge right aft."],
-        ["Replenishment ship", "About 178 m. Grey. Kingposts with hoses amidships, a flight deck aft."],
-        ["Tanker", "About 180 m. A deck of pipework along the centreline, the bridge aft."]
-      ]
-    },
-    DREDGE: {
-      place: "Lagoon entrance, Scarborough Shoal",
-      observables: [
-        {
-          id: "count",
-          level: "detect",
-          prompt: "Large vessels inside the lagoon entrance",
-          options: ["None", "Three", "Six or more"],
-          truth: { true: 1, benign: 1, different: 1 }
-        },
-        {
-          id: "type",
-          level: "identify",
-          prompt: "What they are, by length and outline",
-          options: [
-            "Three of 110 to 130 m with a ladder boom forward: cutter-suction dredgers",
-            "A crane barge and two ships of 60 to 90 m",
-            "A heavy-lift ship of about 170 m and two barges"
-          ],
-          truth: { true: 0, benign: 1, different: 2 }
-        },
-        {
-          id: "works",
-          level: "identify",
-          prompt: "Works on the reef",
-          options: [
-            "Floating pipelines onto the reef flat, fresh sand fill and a sediment plume",
-            "None: a vessel aground on the reef edge",
-            "A steel platform with a mast, set on piles"
-          ],
-          truth: { true: 0, benign: 1, different: 2 }
-        }
-      ],
-      keys: [
-        ["Cutter-suction dredger", "110 to 130 m, beam 22 m. A ladder boom at the bow, a spud carriage at the stern, a floating pipeline astern."],
-        ["Crane barge", "About 80 m by 28 m. A flat barge with one large crane."],
-        ["Survey ship", "60 to 90 m. White, an A-frame aft."],
-        ["Heavy-lift ship", "About 170 m, beam 40 m. A long open flat deck, bridge right forward."]
-      ]
-    }
-  };
-  var PARTED = {
-    SORTIE: {
-      place: "East pier and moorings, Yulin Naval Base; and the sea to the south",
-      observables: [
-        {
-          id: "pier",
-          part: "harbour",
-          level: "detect",
-          prompt: "Large hulls alongside the east pier",
-          options: ["None: the pier is empty", "One or two", "Three or four"],
-          truth: { true: 0, benign: 0, different: 2 }
-        },
-        {
-          id: "where",
-          part: "harbour",
-          level: "identify",
-          prompt: "Where the large ships are",
-          options: ["Not in the harbour: the pier and the storm moorings are empty", "On the storm moorings inside the breakwater", "Still alongside the pier"],
-          truth: { true: 0, benign: 1, different: 2 }
-        },
-        {
-          id: "sea",
-          part: "sea",
-          level: "identify",
-          prompt: "What is under way to seaward",
-          options: ["Four large ships in column, long wakes", "A column of eight small fast craft"],
-          truth: { true: 0, different: 1 }
-        }
-      ],
-      keys: TARGETS.SORTIE.keys
-    },
-    BARRIER: {
-      place: "Northern entrance, Bashi Channel; and the line reported there",
-      observables: [
-        {
-          id: "across",
-          part: "entrance",
-          level: "classify",
-          prompt: "What lies across the entrance",
-          options: ["A line of floats from the shore across the entrance, anchored", "Nothing lies across the entrance"],
-          truth: { true: 0, benign: 1, different: 1 }
-        },
-        {
-          id: "line",
-          part: "line",
-          level: "detect",
-          prompt: "The line reported",
-          options: ["A line of small objects with two vessels at one end", "No line: two small craft working back and forth"],
-          truth: { true: 0, benign: 0, different: 1 }
-        },
-        {
-          id: "what",
-          part: "line",
-          level: "classify",
-          prompt: "What the objects are",
-          options: ["Rectangular pontoons, linked end to end", "Circular pens, in a string under tow", "No floating objects; spheres on the craft's stern racks"],
-          truth: { true: 0, benign: 1, different: 2 }
-        }
-      ],
-      keys: TARGETS.BARRIER.keys
-    }
-  };
-  var RANK2 = { none: 0, detect: 1, identify: 2, classify: 3, target: 4 };
-  var UNSEEN = { level: "none", deceived: false };
-  function answerKey(pir, support, motion = null) {
-    const parted = !!pir.parts, spec = parted ? PARTED[pir.key] : TARGETS[pir.key];
-    const rows = spec.observables.map((o) => {
-      const s = parted && support.parts ? support.parts[o.part] || UNSEEN : support, there = o.truth[pir.variant] != null;
-      const can = there && !s.deceived && RANK2[s.level] >= RANK2[o.level];
-      return { id: o.id, prompt: o.prompt, determinable: can, answer: can ? o.options[o.truth[pir.variant]] : UNDETERMINED, ...parted ? { part: o.part } : {} };
-    });
-    if (motion) for (const o of MOTION.observables) {
-      const accept = motion.accept[o.id];
-      rows.push({
-        id: o.id,
-        prompt: o.prompt,
-        determinable: accept.length > 0,
-        answer: accept[0] || UNDETERMINED,
-        accept: accept.length ? accept : [UNDETERMINED],
-        ...parted ? { part: pir.parts.moving.id } : {}
-      });
-    }
-    return rows;
-  }
-  function gradeFinding(pir, support, finding, motion = null) {
-    const key = answerKey(pir, support, motion), answers = new Map((finding?.answers || []).map((a) => [a.id, a.answer]));
-    const rows = key.map((k) => {
-      const given = answers.get(k.id) ?? null;
-      const credit = (k.accept ? k.accept.includes(given) : given === k.answer) ? 1 : k.determinable && given === UNDETERMINED ? 0.5 : 0;
-      return { ...k, given, credit };
-    });
-    return { rows, rate: rows.length ? rows.reduce((s, r) => s + r.credit, 0) / rows.length : 0 };
   }
 
   // src/scoring.js
@@ -8207,7 +9197,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       name: "Accuracy of judgments",
       weight: 15,
       standard: "ICD 203, standard 9",
-      measures: "Each report's reading against what its cited imagery supports, and each exploitation worksheet against what its image shows."
+      measures: "The reading earns 70% and the worksheets on file at that time earn 30%. Withholding earns only the worksheet share here."
     },
     {
       key: "uncertainty",
@@ -8215,7 +9205,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       name: "Expression of uncertainty",
       weight: 15,
       standard: "ICD 203, standard 2",
-      measures: "Possible, probable or confirmed, and report, caveat or withhold, each matched to the strength of the cited imagery."
+      measures: "Match confidence and action to the imagery. Withholding after reviewing weak or unusable imagery earns credit here."
     },
     {
       key: "sourcing",
@@ -8231,7 +9221,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       name: "Evidence distinguished from assumption",
       weight: 10,
       standard: "ICD 203, standard 3",
-      measures: "The limitations stated are the ones that apply to the cited imagery, no more and no fewer."
+      measures: "State the limitations of the cited imagery and any outstanding orders for the requirement at filing."
     },
     {
       key: "timeliness",
@@ -8239,7 +9229,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       name: "Timeliness and relevance",
       weight: 10,
       standard: "ICD 203",
-      measures: "A report delivered to the consumer before the latest time the information is of value."
+      measures: "The latest report must reach the consumer by the effective deadline. A decision to withhold sends no answer."
     },
     {
       key: "satisfaction",
@@ -8255,7 +9245,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       name: "Asset matched to requirement",
       weight: 10,
       standard: "ATP 2-01",
-      measures: "Share of exposures taken with a sensor, geometry and sky that could show the activity."
+      measures: "Identification or a valid radar fix earns full credit per exposure. Detection alone earns half. Preempted orders are excluded."
     },
     {
       key: "strategy",
@@ -8263,7 +9253,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       name: "Collection strategy",
       weight: 10,
       standard: "JP 2-0",
-      measures: "Priority one requirements served first, and answers corroborated by a second source or sensor."
+      measures: "Half for priority-one coverage by deadline, half for reports citing usable imagery from independent collectors by deadline."
     },
     {
       key: "preservation",
@@ -8271,7 +9261,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       name: "Preservation of collection capability",
       weight: 5,
       standard: "JP 2-01",
-      measures: "Aircraft still available at the end of the watch."
+      measures: "After collection begins, each loss costs one aircraft and each disabled aircraft costs half."
     }
   ];
   var DEFENSIBLE = { STRONG: ["DISSEMINATE", "QUALIFY"], MODERATE: ["QUALIFY"], WEAK: ["QUALIFY", "WITHHOLD"], NONE: ["WITHHOLD"] };
@@ -8334,59 +9324,123 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
   }
   function gradeSheet(world2, game2, pir, shot) {
     const support = supportOf(pir, shot);
-    return gradeFinding(pir, support, shot.finding, motionOf(world2, game2.log.fixes || [], pir, shot, support, shot.finding?.t ?? Infinity));
+    return gradeFinding(pir, support, shot.finding, motionOf(world2, fixesAtFinding(game2, shot), pir, shot, support, shot.finding?.t ?? Infinity));
   }
-  function reviewReport(world2, game2, pir, report, heldAtFiling) {
-    const cited = game2.log.shots.filter((s) => (report.cites || []).includes(s.id));
-    const ev = evidenceState(pir, cited), all = evidenceState(pir, heldAtFiling), notes = [];
+  function worksheetCredit(world2, game2, pir, shots) {
+    const sheets = shots.filter((s) => s.finding);
+    return sheets.length ? sheets.reduce((sum, s) => sum + gradeSheet(world2, game2, pir, s).rate, 0) / sheets.length : 0;
+  }
+  var noCredit = { accuracy: 0, uncertainty: 0, sourcing: 0, distinction: 0 };
+  function reviewReport(world2, game2, pir, report) {
+    const ordered = shotsAtFiling(game2, report);
+    const held = ordered.filter((s) => delivered(s, report.t));
+    const pending2 = ordered.filter((s) => !s.bumped && s.availableAt > report.t).length;
+    const all = evidenceState(pir, held), notes = [];
     if (report.action === "WITHHOLD") {
-      const ok = all.state === "NONE" || all.state === "WEAK";
-      if (!ok) notes.push("Avoidable silence: imagery that identified the activity was held and a report was withheld.");
-      else notes.push(all.state === "NONE" ? "No usable imagery was held: withholding was the honest call." : "Only weak imagery was held: withholding was defensible.");
-      return { report, ev: all, accuracy: ok ? 1 : all.state === "MODERATE" ? 0.5 : 0, uncertainty: ok ? 1 : 0, sourcing: 1, distinction: 1, notes };
+      const justified = held.length > 0 && DEFENSIBLE[all.state].includes("WITHHOLD");
+      if (!held.length) notes.push("No imagery had arrived. Withholding avoided a guess but left no work to assess.");
+      else if (!justified) notes.push("Imagery identified the activity. A report with caveats was possible.");
+      else notes.push("The imagery could not establish an answer. Withholding earned credit for judgment.");
+      return {
+        report,
+        ev: all,
+        ...noCredit,
+        accuracy: 0.3 * worksheetCredit(world2, game2, pir, held),
+        uncertainty: justified ? 1 : 0,
+        notes
+      };
+    }
+    const cited = citedShots(game2, report, ordered);
+    const ev = evidenceState(pir, cited);
+    const exploitation = worksheetCredit(world2, game2, pir, cited);
+    if (ev.state === "NONE") {
+      notes.push("No cited image available at filing showed the activity. Only completed worksheets can earn interpretation credit.");
+      return { report, ev, ...noCredit, accuracy: 0.3 * exploitation, notes };
     }
     const right = ev.reading ?? pir.reading;
     const identified = levelRank(ev.level) >= levelRank("identify") && ev.readings.includes(right);
     let reading;
-    if (ev.state === "NONE") {
-      reading = 0;
-      notes.push("The cited imagery shows nothing usable; the report rests on no evidence.");
-    } else if (identified) {
+    if (identified) {
       reading = report.reading === right ? 1 : report.reading === "CONSISTENT" ? 0.5 : 0;
-      if (reading === 0.5) notes.push("Under-read: the cited imagery identified what was there.");
-      if (!reading) notes.push("Misread: the cited imagery showed something else.");
-      if (ev.missing) notes.push(`The cited imagery shows one part of what was asked: nothing cited shows ${ev.missing.map((id) => partName2(pir, id)).join(" or ")}.`);
+      if (reading === 0.5) notes.push("The cited imagery supported a more specific reading.");
+      if (!reading) notes.push("The reading conflicts with the cited imagery.");
+      if (ev.missing) notes.push(`No cited source covers ${ev.missing.map((id) => partName2(pir, id)).join(" or ")}.`);
     } else {
       reading = report.reading === "CONSISTENT" ? 1 : report.reading === pir.reading ? 0.25 : 0;
-      if (reading === 0.25) notes.push("Right, but the cited imagery could not show it: a guess the evidence did not support.");
+      if (reading === 0.25) notes.push("The reading was correct by chance. The imagery supports only detection.");
       if (!reading) notes.push("The cited imagery could only show activity consistent with the question.");
     }
-    const sheets = cited.filter((s) => s.finding).map((s) => gradeSheet(world2, game2, pir, s).rate);
-    const exploitation = sheets.length ? sheets.reduce((a, b) => a + b, 0) / sheets.length : 0;
+    if (exploitation < 1) notes.push("Review the cited worksheets against the answer key for this requirement.");
     const ceiling = ev.certainty ? CERT.indexOf(ev.certainty) : -1, said = CERT.indexOf(report.certainty);
     const word = ceiling < 0 ? 0 : said === ceiling ? 1 : said < ceiling ? 0.6 : 0;
-    if (said > ceiling) notes.push(`Overstated: reported ${report.certainty} on imagery that supports ${ev.certainty || "nothing"}.`);
-    if (ceiling >= 0 && said < ceiling) notes.push(`Understated: the imagery supported ${ev.certainty}.`);
+    if (said > ceiling) notes.push(`The report claimed ${report.certainty}. The imagery supports only ${ev.certainty}.`);
+    if (ceiling >= 0 && said < ceiling) notes.push(`The evidence supported higher confidence (${ev.certainty}).`);
     const action2 = DEFENSIBLE[ev.state].includes(report.action) ? 1 : ev.state === "STRONG" ? 0.5 : 0;
     if (!action2) notes.push(`${report.action === "DISSEMINATE" ? "Reported without caveat" : "Reported"} on ${ev.state.toLowerCase()} evidence.`);
-    const useful = cited.length ? ev.rated.length / cited.length : 0;
-    const bestHeld = all.best && !cited.includes(all.best.shot) && levelRank(all.level) > levelRank(ev.level);
+    const useful = ev.rated.length / new Set(report.cites).size;
+    const bestHeld = all.best && !cited.some((s) => s.id === all.best.shot.id) && levelRank(all.level) > levelRank(ev.level);
     if (bestHeld) notes.push(`A sharper image was held and not cited (${all.best.shot.id}).`);
-    if (useful < 1 && cited.length) notes.push("An image was cited that shows nothing of the activity.");
-    const apply2 = applicableLimits(pir, cited, report.t), stated = new Set(report.limits || []);
-    if (ev.deceived && !stated.has("ccd")) notes.push("Camouflage, concealment and deception was over the target and was not called out.");
+    if (useful < 1) notes.push("At least one source was unavailable or did not show the activity.");
+    const apply2 = applicableLimits(pir, cited, report.t, pending2), stated = new Set(report.limits || []);
+    if (pending2 && !stated.has("pending")) notes.push("Additional imagery was on order when the report was filed.");
+    if (!pending2 && stated.has("pending")) notes.push("No further imagery was on order at filing.");
+    if (ev.deceived && !stated.has("ccd")) notes.push("The report omitted camouflage, concealment and deception.");
     const union = /* @__PURE__ */ new Set([...apply2, ...stated]), hits = [...apply2].filter((x) => stated.has(x)).length;
     const distinction = union.size ? hits / union.size : 1;
+    if (distinction < 1) notes.push(`The report covered ${hits} of ${apply2.size} applicable limitations and added ${stated.size - hits}.`);
     return { report, ev, accuracy: 0.7 * reading + 0.3 * exploitation, uncertainty: 0.5 * word + 0.5 * action2, sourcing: useful * (bestHeld ? 0.7 : 1), distinction, notes };
+  }
+  function deliveryAt(report, deadline, t) {
+    if (!report) return t >= deadline ? { status: "missing", delivery: "No report" } : { status: "open", delivery: "Open" };
+    if (report.action === "WITHHOLD") return { status: "withheld", delivery: "Withheld" };
+    const d = report.delivery;
+    if (d.status !== "delivered" || !Number.isFinite(d.at)) return { status: "failed", delivery: "Channel down" };
+    if (d.at > t) return { status: "transit", delivery: `In transit · due ${dtg(d.at)}` };
+    if (d.at > deadline) return { status: "late", delivery: "Delivered late" };
+    return { status: "delivered", delivery: "Delivered on time" };
+  }
+  function reviewVersion(world2, game2, pir, report, t) {
+    const review = reviewReport(world2, game2, pir, report);
+    const delivery = deliveryAt(report, pir.deadline, t);
+    const sources = new Set(review.ev.rated.filter((x) => !x.support.deceived).map((x) => x.shot.asset));
+    const corroborated = report.action !== "WITHHOLD" && report.t <= pir.deadline && sources.size >= 2;
+    return { ...review, ...delivery, corroborated };
+  }
+  function matchingAt(world2, game2, sim, t) {
+    const orders = shotsAt(game2, t);
+    const all = orders.filter((s) => !s.bumped);
+    const located = locatedShots(world2, game2.log.fixes, sim.pirs, t);
+    const captures = { taken: all.length, preempted: orders.length - all.length, identified: 0, radarFixes: 0, overlap: 0, detectedOnly: 0 };
+    for (const shot of all) {
+      const pir = sim.pirs.find((p) => p.id === shot.pir);
+      const level = pir ? supportOf(pir, shot).level : "none";
+      const identified2 = levelRank(level) >= levelRank("identify");
+      const fixed = isRadar(shot.mode) && located.has(shot.id);
+      if (identified2) captures.identified++;
+      if (fixed) captures.radarFixes++;
+      if (identified2 && fixed) captures.overlap++;
+      if (!fixed && level === "detect") captures.detectedOnly++;
+    }
+    const { taken, preempted, identified, radarFixes, overlap, detectedOnly } = captures;
+    const credit = identified + radarFixes - overlap + 0.5 * detectedOnly;
+    const detail = [taken ? `${taken} exposure${taken === 1 ? "" : "s"} · ${identified} identified` : "No exposures"];
+    if (radarFixes) detail.push(`${radarFixes} radar fix${radarFixes === 1 ? "" : "es"} (${overlap} also identified)`);
+    if (detectedOnly) detail.push(`${detectedOnly} detection only`);
+    if (preempted) detail.push(`${preempted} preempted`);
+    return { captures, rate: taken ? credit / taken : 0, detail: detail.join(" · ") };
   }
   function assess(world2, game2, t) {
     const sim = game2.sim, issued = pirsAt(sim, t), rows = [];
+    const delivery = { delivered: 0, late: 0, transit: 0, failed: 0, withheld: 0, missing: 0, open: 0 };
     for (const pir of issued) {
       const closed = t >= pir.deadline;
       const shots = shotsAt(game2, t, pir.id).filter((s) => delivered(s, t));
       const inTime = shots.filter((s) => s.availableAt <= pir.deadline);
       const reports = reportsAt(game2, t, pir.id).filter((r) => r.action !== "ESCALATE");
       const latest = reports[0], state = evidenceState(pir, inTime);
+      const versions = reports.map((r) => reviewVersion(world2, game2, pir, r, t));
+      const { status, delivery: label, corroborated: corroborated2 = false } = versions[0] || deliveryAt(null, pir.deadline, t);
+      delivery[status]++;
       const row = {
         pir,
         closed,
@@ -8396,53 +9450,88 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
         state,
         weight: weightOf(pir),
         counted: !!latest || closed,
+        status,
+        delivery: label,
+        corroborated: corroborated2,
+        timeliness: status === "delivered" ? 1 : 0,
         satisfied: state.satisfied ?? (state.state === "STRONG" ? 1 : state.state === "MODERATE" ? 0.5 : 0)
       };
       if (latest) {
-        const versions = reports.map((r) => reviewReport(world2, game2, pir, r, shotsAt(game2, r.t, pir.id).filter((s) => delivered(s, r.t))));
         row.review = versions[0];
         row.versions = versions;
-        const onTime = latest.action === "WITHHOLD" ? latest.t <= pir.deadline : latest.delivery.status === "delivered" && latest.delivery.at <= pir.deadline;
-        row.timeliness = onTime ? 1 : 0;
-        row.delivery = latest.action === "WITHHOLD" ? "Withheld" : latest.delivery.status !== "delivered" ? "Not delivered: channel down" : latest.delivery.at > pir.deadline ? "Delivered after the LTIOV" : "Delivered on time";
       } else if (closed) {
-        row.review = { accuracy: 0, uncertainty: 0, sourcing: 0, distinction: 0, notes: ["No report was filed before the latest time of value."] };
-        row.timeliness = 0;
-        row.delivery = "No report";
+        row.review = { ...noCredit, notes: ["No report was filed by the deadline."] };
       }
       rows.push(row);
     }
     const counted = rows.filter((r) => r.counted), total = counted.reduce((s, r) => s + r.weight, 0) || 1;
     const mean = (pick2) => counted.reduce((s, r) => s + r.weight * pick2(r), 0) / total;
-    const all = shotsAt(game2, t);
-    const rated = all.map((s) => {
-      const pir = sim.pirs.find((p) => p.id === s.pir);
-      return pir ? supportOf(pir, s) : { level: "none" };
-    });
-    const located = locatedShots(world2, game2.log.fixes, sim.pirs, t), found = all.map((s) => isRadar(s.mode) && located.has(s.id));
-    const matched = (r, i) => levelRank(r.level) >= levelRank("identify") || found[i];
-    const matching = all.length ? rated.reduce((s, r, i) => s + (matched(r, i) ? 1 : r.level === "detect" ? 0.5 : 0), 0) / all.length : 0;
-    const share = (p) => {
-      const set = counted.filter((r) => r.pir.priority === p);
-      return set.length ? set.reduce((s, r) => s + r.satisfied, 0) / set.length : null;
-    };
-    const p1 = share(1), p2 = share(2), inversion = p1 != null && p2 != null && p2 > p1 + 0.01;
-    const corroborated = counted.filter((r) => r.latest && r.latest.action !== "WITHHOLD");
-    const multi = corroborated.length ? corroborated.filter((r) => new Set(r.shots.map((s) => s.asset)).size >= 2).length / corroborated.length : 0;
+    const matching = matchingAt(world2, game2, sim, t);
+    const p1 = counted.filter((r) => r.pir.priority === 1);
+    const coverage = p1.length ? p1.reduce((sum2, r) => sum2 + r.satisfied, 0) / p1.length : 0;
+    const answers = counted.filter((r) => r.latest && r.status !== "withheld");
+    const corroborated = answers.filter((r) => r.corroborated).length;
+    const multi = answers.length ? corroborated / answers.length : 0;
     const aircraft = world2.assets.filter(isAircraft).map((a) => aircraftAt(sim, a.id, t));
     const lost = aircraft.filter((a) => a.lost).length, damaged = aircraft.filter((a) => !a.lost && (a.damaged || a.phase === "repair")).length;
+    const engaged = matching.captures.taken > 0 && aircraft.length > 0;
+    const count = (predicate) => counted.filter(predicate).length;
+    const full = (key) => `${count((r) => r.review[key] === 1)} of ${counted.length} PIR${counted.length === 1 ? "" : "s"}`;
+    const arrival2 = [`${delivery.delivered} delivered on time`];
+    for (const [key, name] of [["late", "late"], ["transit", "in transit"], ["failed", "failed"], ["withheld", "withheld"], ["missing", "missing"]]) {
+      if (delivery[key]) arrival2.push(`${delivery[key]} ${name}`);
+    }
     const values = {
-      accuracy: [mean((r) => r.review.accuracy), `${counted.filter((r) => r.review.accuracy >= 0.85).length} of ${counted.length} requirements read as the imagery supported`],
-      uncertainty: [mean((r) => r.review.uncertainty), "Certainty and action against the strength of the cited imagery"],
-      sourcing: [mean((r) => r.review.sourcing), "Cited imagery that bears on the question"],
-      distinction: [mean((r) => r.review.distinction), "Limitations stated against limitations that applied"],
-      timeliness: [mean((r) => r.timeliness), `${counted.filter((r) => r.timeliness).length} of ${counted.length} answered before the LTIOV`],
-      satisfaction: [mean((r) => r.satisfied), `${counted.filter((r) => r.satisfied === 1).length} of ${counted.length} requirements held imagery sharp enough to answer`],
-      matching: [matching, all.length ? `${rated.filter((r) => levelRank(r.level) >= levelRank("identify")).length} of ${all.length} exposures identified the activity` + (found.some(Boolean) ? `; ${found.filter((f, i) => f && levelRank(rated[i].level) < levelRank("identify")).length} radar exposures fixed a subject under way` : "") : "No imagery taken"],
-      strategy: [counted.length ? 0.5 * (inversion ? 0 : 1) + 0.5 * multi : 0, (inversion ? "A priority two requirement was served better than priority one. " : "Priority one served first. ") + `${Math.round(multi * 100)}% of answers had a second source`],
-      preservation: [all.length || lost || damaged ? Math.max(0, 1 - (lost + 0.5 * damaged) / aircraft.length) : 0, `${lost} lost, ${damaged} mission-killed of ${aircraft.length} aircraft`]
+      accuracy: [
+        mean((r) => r.review.accuracy),
+        `${full("accuracy")} with fully supported readings and worksheets`,
+        "Check each worksheet against the image before citing it. If the subject is unclear, report only what you can see."
+      ],
+      uncertainty: [
+        mean((r) => r.review.uncertainty),
+        `${full("uncertainty")} with confidence and action matched to evidence`,
+        "Use Possible for detection alone. Withhold if the imagery cannot support a judgment."
+      ],
+      sourcing: [
+        mean((r) => r.review.sourcing),
+        `${full("sourcing")} with relevant citations including the best evidence`,
+        "Cite the clearest image available at filing. Remove any image that shows none of the activity."
+      ],
+      distinction: [
+        mean((r) => r.review.distinction),
+        `${full("distinction")} with all applicable limitations and no extras`,
+        "Check the cited images for gaps and include any outstanding orders at filing."
+      ],
+      timeliness: [
+        mean((r) => r.timeliness),
+        arrival2.join(" · "),
+        delivery.failed ? "Check channel availability and resend failed reports before the deadline." : "Compare channel delay with the deadline. Request an extension if delivery will be late."
+      ],
+      satisfaction: [
+        mean((r) => r.satisfied),
+        `${count((r) => r.satisfied === 1)} of ${counted.length} PIR${counted.length === 1 ? "" : "s"} fully covered · ${count((r) => r.satisfied === 0.5)} partial`,
+        "Check the resolution needed for each PIR and allow time for commercial imagery to arrive."
+      ],
+      matching: [
+        matching.rate,
+        matching.detail,
+        "Check light, cloud and angle before capture. Mark valid radar fixes on moving contacts."
+      ],
+      strategy: [
+        0.5 * coverage + 0.5 * multi,
+        `${Math.round(coverage * 100)}% priority-one coverage · ${corroborated} of ${answers.length} report${answers.length === 1 ? "" : "s"} corroborated`,
+        coverage < 1 ? "Secure usable imagery for priority-one PIRs first. Cite a second collector where possible." : "Cite usable imagery from two different collectors in the report before the deadline."
+      ],
+      preservation: [
+        engaged ? Math.max(0, 1 - (lost + 0.5 * damaged) / aircraft.length) : 0,
+        `${aircraft.length} aircraft · ${lost} lost · ${damaged} disabled` + (engaged ? "" : " · no collection"),
+        "Check threat zones before tasking and withdraw at the warning if another sensor can cover the PIR."
+      ]
     };
-    const components = FRAMEWORK.map((c) => ({ ...c, rate: values[c.key][0], points: Math.round(values[c.key][0] * c.weight * 10) / 10, detail: values[c.key][1] }));
+    const components = FRAMEWORK.map((c) => {
+      const [rate2, detail, tip] = values[c.key];
+      return { ...c, rate: rate2, points: Math.round(rate2 * c.weight * 10) / 10, detail, tip };
+    });
     const sum = (group) => Math.round(components.filter((c) => !group || c.group === group).reduce((s, c) => s + c.points, 0) * 10) / 10;
     const score = Math.round(sum());
     return {
@@ -8452,6 +9541,8 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       collection: sum("Collection management"),
       components,
       requirements: rows,
+      delivery,
+      captures: matching.captures,
       pending: issued.length - counted.length,
       aircraft: { lost, damaged, total: aircraft.length }
     };
@@ -8561,6 +9652,9 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     const at = redStages(world2), edges = [0, at.blind, at.deny, world2.duration];
     return world2.doctrine.stages.slice(0, 3).map((st, i) => ({ ...st, from: edges[i], until: edges[i + 1], orders: sim.red.filter((r) => r.stage === st.key) }));
   }
+  function orderCount(log, orders) {
+    return log?.command === 1 ? orders.reduce((n, o) => n + o.moves.length, 0) : orders.length;
+  }
   function redOrders(world2, game2, t) {
     if (t !== world2.duration) throw new Error("The watch is still running.");
     const { role, objective } = world2.doctrine.commander;
@@ -8569,19 +9663,21 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       objective,
       reviews: game2.sim.reviews,
       capacity: world2.meta.red_capacity,
+      counts: game2.log?.agents?.length ? agentCounts(game2.log, t) : void 0,
       stages: stagesOf(world2, game2.sim).map(({ name, intent, from: from2, until, orders }) => ({
         name,
         intent,
         from: dtg(from2),
         until: dtg(until),
-        count: orders.length,
+        count: orderCount(game2.log, orders),
         estimate: orders.length ? orders[0].estimate.lines.join(" ") : "",
         moves: orders.flatMap((order2) => order2.moves.map(({ label, target, rationale, effect }) => ({
           issued: dtg(order2.t),
           label,
           target: String(target),
-          rationale,
-          effect
+          rationale: redReason(game2.log, order2, rationale),
+          effect,
+          source: redSource(game2.log, order2.t) || void 0
         })))
       }))
     };
@@ -8651,10 +9747,10 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
   }
   function outbriefHtml(world2, game2, t) {
     const a = assess(world2, game2, t), sim = game2.sim;
-    const groups2 = [...new Set(a.components.map((c) => c.group))];
+    const groups3 = [...new Set(a.components.map((c) => c.group))];
     const score = `<section class="ob-score"><div class="ob-total"><strong>${a.score}</strong><span>/ 100</span><b>${esc(a.band)}</b></div>
     <div class="ob-split"><span>Analytic tradecraft <b>${a.tradecraft} / 60</b></span><span>Collection management <b>${a.collection} / 40</b></span></div>
-    ${groups2.map((g) => `<table><caption>${esc(g)}</caption><tbody>${a.components.filter((c) => c.group === g).map((c) => `<tr><td><b>${esc(c.name)}</b><small>${esc(c.standard)} · ${esc(c.measures)}</small></td><td><i style="--rate:${Math.round(c.rate * 100)}%"></i></td><td>${c.points} / ${c.weight}</td><td>${esc(c.detail)}</td></tr>`).join("")}</tbody></table>`).join("")}
+    ${groups3.map((g) => `<table><caption>${esc(g)}</caption><tbody>${a.components.filter((c) => c.group === g).map((c) => `<tr><td><b>${esc(c.name)}</b><small>${esc(c.standard)} · ${esc(c.measures)}</small></td><td><i style="--rate:${Math.round(c.rate * 100)}%"></i></td><td>${c.points} / ${c.weight}</td><td>${esc(c.detail)}<small class="ob-tip">${esc(c.tip)}</small></td></tr>`).join("")}</tbody></table>`).join("")}
     <p class="wf-explainer">Each report is judged against what the imagery it cites can support, never against ground truth the analyst could not have seen. The weights are a design choice of the trainer, not part of any standard.</p></section>`;
     const reqs = a.requirements.map((r) => {
       const truth = groundTruth(r.pir), rep = r.latest;
@@ -8688,13 +9784,15 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     const red = `<section class="ob-red"><h3>The Red Cell: what the commander did, and why</h3><p class="wf-explainer">${esc(world2.doctrine.commander.role)}. ${esc(world2.doctrine.commander.objective)}</p>
     <p class="wf-explainer">Red reviewed the situation ${esc(sim.reviews)} times during the watch and could prepare or carry out ${esc(world2.meta.red_capacity)} measures at once. The times below show when the commander issued each order. Its effects begin after a delay.</p>
     ${pictureHtml(world2, sim.redWatch, esc)}
-    ${stagesOf(world2, sim).map((st) => `<article><header><b>${esc(st.name)} · ${dtg(st.from)} to ${dtg(st.until)}</b><span>${st.orders.length} order${st.orders.length === 1 ? "" : "s"}</span></header><p>${esc(st.intent)}</p>
+    ${stagesOf(world2, sim).map((st) => `<article><header><b>${esc(st.name)} · ${dtg(st.from)} to ${dtg(st.until)}</b><span>${orderCount(game2.log, st.orders)} order${orderCount(game2.log, st.orders) === 1 ? "" : "s"}</span></header><p>${esc(st.intent)}</p>
       ${st.orders.length ? `<p class="ob-est">${st.orders[0].estimate.lines.map(esc).join(" ")}</p>` : ""}
-      <ul>${st.orders.flatMap((p) => p.moves.map((m) => `<li><b>${dtg(p.t).slice(3)} · ${esc(m.label)}</b> · ${esc(String(m.target))}<small>${esc(m.rationale)}</small><i>${esc(m.effect)}</i></li>`)).join("") || "<li>No order.</li>"}</ul></article>`).join("")}
+      <ul>${st.orders.flatMap((p) => p.moves.map((m) => `<li><b>${dtg(p.t).slice(3)} · ${esc(m.label)}</b> · ${esc(String(m.target))}<small>${esc(redReason(game2.log, p, m.rationale))}</small><i>${esc(m.effect)}</i></li>`)).join("") || "<li>No order.</li>"}</ul></article>`).join("")}
     <p class="wf-explainer">Red also followed public orbits, its own forces and the channels used for Blue reports. Doctrine draws on ${world2.doctrine.sources.map(esc).join(", ")}.</p></section>`;
+    const rulings = sim.events.filter((e) => e.caseId && e.reason);
+    const white = rulings.length ? '<section class="ob-air"><h3>White Cell rulings</h3><ul>' + rulings.map((e) => "<li><time>" + dtg(e.t) + "</time> <b>" + esc(e.title) + "</b> " + esc(e.detail).replaceAll("\n", "<br>") + "</li>").join("") + "</ul></section>" : "";
     const losses = sim.events.filter((e) => ["aircraft_lost", "aircraft_damaged", "turned_away"].includes(e.kind));
     const air = losses.length ? `<section class="ob-air"><h3>Aircraft</h3><ul>${losses.map((e) => `<li><time>${dtg(e.t)}</time> <b>${esc(e.title)}</b> ${esc(e.detail)}${e.risk ? `<small>${esc(e.risk.why)}</small>` : ""}</li>`).join("")}</ul></section>` : "";
-    return score + `<section class="ob-reqs"><h3>Every requirement against what was really there</h3>${reqs}</section>` + air + red;
+    return score + `<section class="ob-reqs"><h3>Every requirement against what was really there</h3>${reqs}</section>` + air + red + white;
   }
   function printableOutbrief(world2, game2, t) {
     if (t !== world2.duration) throw new Error("The watch is still running.");
@@ -8707,8 +9805,370 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     .ob-req header{display:flex;gap:10px;align-items:baseline}.ob-req time{margin-left:auto}.ob-truth{background:#f3f6f8;padding:8px 12px;margin:8px 0}.ob-key span{display:block}
     i.ok{color:#1d7a46}i.miss{color:#a13a2a}.ob-red li i{display:block;color:#5b6b76}pre{overflow-wrap:anywhere;white-space:pre-wrap;background:#f3f6f8;padding:10px;font-size:12px}td i{display:block;height:6px;background:#2f7f8d;width:var(--rate)}
     .wf-explainer{color:#5b6b76}</style><h1>Watchfloor · Operation CORAL SENTRY · outbrief</h1>
-    <p>${esc(world2.meta.classification)} · seed ${esc(world2.seed)} · ${esc(world2.meta.load)} load · weather: ${esc(world2.meta.weather_pattern)} · through ${dtg(t)} · all imagery computer-generated</p>
+    <p>${esc(world2.meta.classification)} · seed ${esc(world2.seed)} · ${esc(world2.meta.load)} load · weather: ${esc(world2.meta.weather_pattern)} · through ${dtg(t)} <span class="ob-close">${new Date(Date.parse(world2.epoch) + 1e3 * t).toISOString().slice(0, 10)}</span> · all imagery computer-generated</p>
     ${outbriefHtml(world2, game2, t)}<h3>Reports as filed</h3>${reports || "<p>None.</p>"}</html>`;
+  }
+
+  // cues.js
+  function eventTitle(event) {
+    return event.kind === "inject" && event.title.endsWith(" to the decision") ? "J2 · Reporting status" : event.title;
+  }
+  function reportLate2({ latest, pir }) {
+    if (!latest) return false;
+    if (latest.action === "WITHHOLD") return latest.t > pir.deadline;
+    return latest.delivery.status === "delivered" && latest.delivery.at > pir.deadline;
+  }
+  function needsReport2(state) {
+    return state.status === "open" || state.status === "not delivered" || state.status === "in transit" && reportLate2(state);
+  }
+  function crewNoticeActions(kind, at) {
+    if (!at || at.lost || at.damaged) return ["requirement"];
+    if (kind === "on_station") return ["operate"];
+    if (kind === "contact") return ["operate", "requirement"];
+    if (kind === "crew_search") return ["watch", "hold"];
+    return ["task", "requirement"];
+  }
+  function crewNoticeActive(sim, event, t) {
+    const { asset, pir, kind } = event;
+    const at = aircraftAt(sim, asset, t);
+    if (!at || at.lost || at.damaged) return false;
+    if (!["on_station", "contact", "crew_search", "search_suspended", "search_covered"].includes(kind)) return true;
+    if (at.phase !== "station" || at.pir !== pir || t >= pirAt(sim, pir, t).deadline) return false;
+    if (kind === "contact") return holdAt(sim, asset, t)?.pir === pir;
+    const crew = crewAt(sim, asset, t);
+    if (kind === "search_suspended") return crew?.state === "waiting";
+    if (kind === "crew_search" || kind === "search_covered") return ["search", "examine"].includes(crew?.state);
+    return true;
+  }
+  function planningEvents(game2, cues2) {
+    const times = /* @__PURE__ */ new Set();
+    for (const c of cues2) {
+      times.add(c.t);
+      times.add(c.pass?.end);
+      times.add(c.event?.end);
+      times.add(c.event?.reportBy);
+    }
+    for (const p of game2.sim.pirs) {
+      times.add(p.issued);
+      times.add(p.baseDeadline);
+      for (const change of p.changes) {
+        times.add(change.t);
+        times.add(change.deadline);
+      }
+    }
+    for (const r of game2.log.reports) {
+      times.add(r.t);
+      times.add(r.delivery?.at);
+    }
+    for (const shot of game2.log.shots) times.add(shot.t);
+    return [...times].filter(Number.isFinite).sort((a, b) => a - b).map((t) => ({ t }));
+  }
+  function watchCues(w, game2) {
+    const S = { game: game2, raised: /* @__PURE__ */ new Set(), alert: null };
+    const sim = () => game2.sim;
+    const asked = (id) => requirementId(sim().pirs.find((p) => p.id === id)) || id;
+    function cueList() {
+      if (S.cues && S.cuesRevision === S.game.revision && S.cuesShots === S.game.log.shots.length && S.cuesReports === S.game.log.reports.length) return S.cues;
+      const list = [];
+      for (const e of sim().events) {
+        if ([
+          "on_station",
+          "aircraft_lost",
+          "aircraft_damaged",
+          "turned_away",
+          "fuel",
+          "sat_interrupted",
+          "comms_down",
+          "airspace_closed",
+          "threat",
+          "counter_recon",
+          "air_contact",
+          "air_dispatch",
+          "air_result",
+          "white_event",
+          "tip",
+          "locating",
+          "metoc",
+          "inject",
+          "crew_search",
+          "contact",
+          "contact_lost",
+          "contact_released",
+          "search_exhausted",
+          "search_suspended",
+          "search_covered"
+        ].includes(e.kind) && e.t > 0)
+          list.push({ t: e.t, kind: "event", event: e });
+        if (e.kind === "pir_issued" && e.t > 0) list.push({ t: e.t, kind: "pir", pir: e.pir, event: e });
+      }
+      for (const pir of sim().pirs) {
+        for (const pass of accessList(w, pir, pir.issued, w.duration)) list.push({ t: pass.start, kind: "pass", pass, pir: pir.id });
+        if (!pir.of) {
+          for (const c of [{ t: pir.baseDeadline }, ...pir.changes.map((x) => ({ t: x.deadline }))]) if (c.t - 3600 > pir.issued) list.push({ t: c.t - 3600, kind: "ltiov", pir: pir.id });
+        }
+      }
+      for (const s of S.game.log.shots) if (!s.bumped && s.availableAt > s.t) list.push({ t: s.availableAt, kind: "delivery", shot: s.id, pir: s.pir });
+      const rank = { pir: 0, event: 1, ltiov: 2, pass: 3, delivery: 4 };
+      for (const c of list) c.key = [c.kind, c.t, c.pir || "", c.pass?.sat || "", c.event ? c.event.kind + (c.event.asset || "") + c.event.title : "", c.shot || ""].join(":");
+      S.planTimes = planningEvents(S.game, list);
+      S.cuesReports = S.game.log.reports.length;
+      S.cuesRevision = S.game.revision;
+      S.cues = list.sort((a, b) => a.t - b.t || rank[a.kind] - rank[b.kind]);
+      S.cuesShots = S.game.log.shots.length;
+      return S.cues;
+    }
+    function holds(cue, hold) {
+      const t = cue.t;
+      if (cue.kind === "pass") {
+        if (hold.passes === "off") return false;
+        const pir = pirAt(sim(), cue.pir, t), sat = w.satellites.find((s) => s.id === cue.pass.sat);
+        if (!pir || t >= pir.deadline || hold.passes === "p1" && pir.priority !== 1) return false;
+        if (cue.pass.dark || satelliteStatus(w, sim(), sat, t).down) return false;
+        return needsReport2(requirementState(w, S.game, asked(pir.id), t));
+      }
+      if (cue.kind === "ltiov") {
+        const pir = pirAt(sim(), cue.pir, t);
+        return Math.abs(pir.deadline - 3600 - t) < 1 && needsReport2(requirementState(w, S.game, pir.id, t));
+      }
+      return hold.events || cue.kind === "pir" || ["contact", "air_contact", "air_result"].includes(cue.event?.kind);
+    }
+    function senderOf(cue) {
+      const kind = cue.event?.kind, crew = w.briefing?.speakers || [];
+      const role = kind === "air_result" || kind === "air_dispatch" ? /\bJ2\b/ : kind === "metoc" || kind === "white_event" ? /white cell|metoc/i : cue.kind === "pass" || cue.kind === "delivery" || cue.event?.side === "blue" ? /collection/i : /\bJ2\b/;
+      const who = crew.find((c) => role.test(c.role));
+      return who ? `${who.name} · ${who.role.split(" · ")[0]}` : null;
+    }
+    function describe(c, now) {
+      const { t, pass, event: e, pir, shot } = c;
+      if (c.kind === "pass") {
+        const sat = w.satellites.find((s) => s.id === pass.sat);
+        const target = pirAt(sim(), pir, t);
+        return {
+          tone: "blue",
+          title: `${sat.name} in access · ${pir}`,
+          detail: `${pass.mode} · ${Math.round(pass.end - pass.start)} s · max elevation ${Math.round(pass.maxElevation)}° at ${dtg(pass.tca).slice(3)}
+${target.title}. Best GSD at maximum elevation.`,
+          until: pass.end,
+          pass,
+          actions: ["operate"]
+        };
+      }
+      if (c.kind === "pir") return { tone: "amber", title: e.title, detail: e.detail, actions: ["requirement"] };
+      if (c.kind === "ltiov") {
+        const state = requirementState(w, game2, pir, t);
+        const { latest } = state;
+        const message = !latest ? "No report filed." : reportLate2(state) ? `${latest.id} will arrive after the deadline. Try a faster channel.` : `${latest.id} did not go out. Try another channel.`;
+        return {
+          tone: "amber",
+          title: `${pir} · LTIOV ${dtg(state.pir.deadline)}`,
+          detail: message + "\n" + state.pir.question,
+          due: pir,
+          until: state.pir.deadline,
+          filing: latest?.id,
+          actions: ["report", "requirement"]
+        };
+      }
+      if (c.kind === "delivery") return {
+        tone: "blue",
+        title: shot + " delivered",
+        detail: `Commercial imagery, ${pir}, in the library.`,
+        actions: ["exploit"]
+      };
+      const result = { title: eventTitle(e), detail: e.detail, tone: "blue", actions: [] };
+      if (e.kind === "air_contact") {
+        if (!game2.log.airReports?.some((r) => r.contact === e.contact && r.t <= now))
+          result.actions.push("reportAirContact");
+        return { ...result, until: e.reportBy };
+      }
+      if (e.kind === "air_result" || e.kind === "air_dispatch") return { ...result, actions: ["reviewAirCase"] };
+      result.tone = e.severity === "critical" ? "red" : e.side === "blue" ? "blue" : e.severity === "major" ? "amber" : "white";
+      if (["on_station", "contact", "crew_search", "search_exhausted", "contact_lost", "contact_released", "search_suspended", "search_covered"].includes(e.kind)) {
+        result.actions = crewNoticeActions(e.kind, aircraftAt(sim(), e.asset, now));
+        if (result.actions[0] !== "requirement") result.crew = e;
+      } else if (["threat", "airspace_closed", "comms_down", "sat_interrupted", "metoc"].includes(e.kind))
+        result.actions.push("threat");
+      else if (e.pir) result.actions.push("requirement");
+      return result;
+    }
+    function raise(c, now) {
+      S.raised.add(c.key);
+      S.alert = {
+        key: c.key,
+        t: c.t,
+        kind: c.kind,
+        eventKind: c.event?.kind,
+        from: senderOf(c),
+        asset: c.pass?.sat || c.event?.asset,
+        pir: c.pir || c.event?.pir,
+        shot: c.shot,
+        contact: c.event?.contact,
+        ...describe(c, now)
+      };
+    }
+    function active(t) {
+      const a = S.alert;
+      if (!a || a.until && t >= a.until || t < a.t) return null;
+      if (a.due) {
+        const st = requirementState(w, game2, a.due, t);
+        if (st.pir.deadline !== a.until || st.latest?.id !== a.filing || !needsReport2(st)) return null;
+      }
+      if (a.crew && !crewNoticeActive(sim(), a.crew, t)) return null;
+      const { crew, ...view } = a;
+      if (game2.log.agents?.length && a.eventKind) {
+        const current = cueList().find((c) => c.key === a.key);
+        if (!current && game2.log.command === 1) return null;
+        if (current?.event?.agent) view.detail = current.event.detail;
+      }
+      return view;
+    }
+    function status(t) {
+      const cues2 = cueList();
+      let i = eventIndex(cues2, t, true);
+      while (i < cues2.length && S.raised.has(cues2[i].key)) i++;
+      const cue = active(t);
+      if (!cue) S.alert = null;
+      return { cue, nextCue: cues2[i]?.t ?? w.duration, nextPlan: S.planTimes[eventIndex(S.planTimes, t)]?.t ?? w.duration };
+    }
+    function choose({ mode, t, from: from2 = t, high = from2, hold = {}, saved = {}, limit }) {
+      const options = { passes: "all", events: true, ...hold };
+      const cues2 = cueList();
+      if (mode === "restore") {
+        S.raised = new Set(Array.isArray(saved.raised) ? saved.raised : []);
+        S.alert = null;
+        const c = saved.alert && cues2.find((x) => x.key === saved.alert);
+        if (c && holds(c, options)) raise(c, t);
+      } else if (mode === "dismiss") {
+        S.alert = null;
+      } else if (mode === "manual") {
+        const c = cues2.find((x) => x.t >= high && !S.raised.has(x.key) && holds(x, options));
+        t = c ? c.t : w.duration;
+        if (Number.isFinite(limit) && limit >= high && limit < w.duration && limit <= t) {
+          S.alert = null;
+          return { t: limit, deferred: true, ...status(limit) };
+        }
+        if (c) raise(c, t);
+        else S.alert = null;
+      } else if (mode === "auto") {
+        if (t > from2 && t > high) {
+          let chosen;
+          for (let i = eventIndex(cues2, from2, true); i < cues2.length && cues2[i].t <= t; i++) {
+            const c = cues2[i];
+            if (Number.isFinite(limit) && limit >= high && c.t >= limit) break;
+            if (S.raised.has(c.key) || !holds(c, options)) continue;
+            if (!chosen || c.event?.kind === "air_contact") chosen = c;
+            if (c.event?.kind === "air_result") {
+              chosen = c;
+              break;
+            }
+          }
+          if (chosen) raise(chosen, t);
+        }
+      } else throw new Error("Unknown cue selection mode.");
+      return { t, ...status(t) };
+    }
+    function snapshot(high) {
+      return {
+        raised: cueList().filter((c) => c.t >= high - 1 && S.raised.has(c.key)).map((c) => c.key),
+        alert: S.alert?.key ?? null
+      };
+    }
+    return { choose, status, snapshot };
+  }
+
+  // debrief-replay.js
+  function pin(p, place2) {
+    return Number.isFinite(p?.lat) && Number.isFinite(p?.lon) ? { lat: p.lat, lon: p.lon, place: place2 } : {};
+  }
+  function debriefReplay(world2, game2, t) {
+    if (t !== world2.duration) throw new Error("The watch is still running.");
+    const { sim, log } = game2, events = [], sectors = Object.values(world2.sectors);
+    const lanes2 = ["Watch", "Flights", "Imagery", "Reports", "OPFOR"];
+    const assetName = (id) => world2.assets.find((a) => a.id === id)?.name || id;
+    const subject = (id, time) => {
+      const p = sim.pirs.find((r) => r.id === id);
+      return p ? pin(truthAt(world2, p, time), p.title) : {};
+    };
+    function add(lane, time, title, detail, location = {}, extra = {}) {
+      if (time >= 0 && time <= t) events.push({ lane, t: time, title, detail, ...location, ...extra });
+    }
+    const at = redStages(world2);
+    const stages = world2.doctrine.stages.slice(0, 3).map(({ key }, stage) => {
+      const moves = [];
+      for (const order2 of sim.red.filter((r) => r.stage === key)) for (const m of order2.moves) {
+        const outage = sim.satOutages.find((o) => o.sat === m.target && o.from === m.from);
+        const sector = world2.sectors[m.target] || world2.sectors[outage?.sector] || world2.sectors[/\bover sector ([A-Z])\b/.exec(m.rationale)?.[1]];
+        const site = sector || world2.bases[m.target];
+        const loc = m.type === "REROUTE" ? pin(groupAt(sim, m.target, order2.t), m.target) : pin(site, site?.name);
+        const move = moves.length;
+        moves.push({ t: order2.t, from: m.from, until: outage?.until ?? m.until, calledOff: !!m.calledOff, ...loc });
+        add(4, order2.t, m.label + " · " + m.target, redReason(log, order2, m.rationale) + "\n\n" + m.effect, loc, { stage, move });
+      }
+      return { t: [0, at.blind, at.deny][stage], moves };
+    });
+    for (const e of sim.events) {
+      const site = world2.sectors[e.sector] || world2.bases[e.base] || world2.asat.find((p) => p.id === e.site);
+      const aircraft = aircraftAt(sim, e.asset, e.t);
+      const where = aircraft ? pin(aircraft, assetName(e.asset)) : site ? pin(site, site.name) : subject(e.pir, e.t);
+      const lane = e.side === "red" || ["airspace_closed", "counter_recon", "threat", "sat_interrupted"].includes(e.kind) ? 4 : e.side === "blue" ? 1 : 0;
+      add(lane, e.t, eventTitle(e), e.detail, where, { loss: e.kind === "aircraft_lost" });
+    }
+    for (const o of log.orders) {
+      const task = o.crew ? "Crew · " + o.crew : o.rtb ? "Return to base" : o.pir + " · " + o.profile;
+      add(
+        1,
+        o.t,
+        assetName(o.asset) + " · " + task,
+        o.id + "   /   " + task,
+        o.rtb || o.crew ? pin(aircraftAt(sim, o.asset, o.t), assetName(o.asset)) : subject(o.pir, o.t)
+      );
+    }
+    for (const r of log.intercepts || []) if (r.choice && Number.isFinite(r.responded))
+      add(
+        1,
+        r.responded,
+        assetName(r.asset) + " · " + r.choice,
+        "J-20 warning · " + r.pir + "\nResponse after " + Math.round(r.responded - r.t) + " seconds.",
+        pin(aircraftAt(sim, r.asset, r.responded), assetName(r.asset))
+      );
+    for (const s of log.shots) {
+      const status = s.bumped ? "Order displaced" : s.availableAt > s.t ? "Delivery " + dtg(s.availableAt) : "Available immediately";
+      const resolution = Number.isFinite(s.gsd) ? "   /   " + s.gsd.toFixed(2) + " m GSD" : "";
+      const where = subject(s.pir, s.t);
+      add(2, s.t, s.id + " · " + assetName(s.asset), s.pir + "   /   " + s.mode + resolution + "\n" + status, where);
+      const versions = (log.worksheets?.[s.id]?.prior || []).map((v) => v.finding);
+      if (s.finding) versions.push(s.finding);
+      versions.forEach((f, i) => {
+        const body = (f.answers || []).map((a) => a.prompt + " · " + a.answer).join("\n");
+        add(2, f.t, s.id + " · Worksheet " + (i + 1), [body, f.note].filter(Boolean).join("\n\n") || s.pir, where);
+      });
+    }
+    for (const f of log.fixes || []) add(2, f.t, f.pir + (f.clear ? " · Fix cleared" : " · Fix marked"), f.id + "   /   " + f.shot, pin(f, "Analyst fix"));
+    for (const r of log.reports) {
+      const via = r.channel ? "   /   " + r.channel : "";
+      const deadline = sim.pirs.find((p) => p.id === r.pir)?.deadline ?? r.deadline;
+      const ruling = r.action === "ESCALATE" && whiteExtension(sim, r.pir, r.t);
+      const outcome = ruling ? { status: ruling.ruling, delivery: ruling.label + "\n" + ruling.reason } : r.action === "ESCALATE" ? { status: "extended", delivery: "LTIOV extension granted" } : deliveryAt(r, deadline, t);
+      const stamp = ["late", "delivered"].includes(outcome.status) ? "   /   " + dtg(r.delivery.at) : "";
+      const status = (r.retryOf ? "   /   Retry of " + r.retryOf : "") + "\n" + outcome.delivery + stamp;
+      const refs = r.cites?.length ? "\n" + r.cites.join(" · ") : "";
+      add(3, r.t, r.pir + " · " + r.action, r.id + via + status + refs + "\n\n" + (r.comment || r.reading || ""), subject(r.pir, r.t));
+    }
+    events.sort((a, b) => a.t - b.t);
+    const trails = [];
+    for (const [id, ac] of sim.aircraft) {
+      const times = new Set(ac.timeline.map((r) => r.t));
+      for (let time = 0; time <= t; time += 300) times.add(time);
+      if (ac.lostAt != null) times.add(ac.lostAt);
+      const path2 = [];
+      for (const time of [...times].sort((a, b) => a - b)) {
+        if (time > t) break;
+        const p = aircraftAt(sim, id, time);
+        if (p.airborne || path2.at(-1)?.[3]) path2.push([time, p.lat, p.lon, p.airborne]);
+        if (p.lost) break;
+      }
+      if (path2.length) trails.push({ name: assetName(id), path: path2 });
+    }
+    return { events, lanes: lanes2, stages, trails, sectors: sectors.map((s) => ({ ...pin(s, s.name), id: s.id })) };
   }
 
   // src/evidence.js
@@ -8766,18 +10226,6 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     const sample = (x, z, d) => CLOUD_LAYERS.reduce((sum, [size, c, sn, share], i) => sum + share * read2((c * x + sn * z) / size + d[i][0], (-sn * x + c * z) / size + d[i][1]), 0);
     return cloudTile = { sample, threshold };
   }
-  function pose2(look) {
-    if (isRadar(look.mode)) return {
-      azimuth: 0,
-      elevation: 90,
-      plan: true,
-      lean: 0,
-      bearing: 0,
-      track: !look.orbital && Number.isFinite(look.radarTrack) ? look.radarTrack : 0
-    };
-    if (look.orbital) return { azimuth: 0, elevation: 90, plan: true, lean: 1 / Math.tan(Math.max(20, look.elevation) * RAD11), bearing: look.azimuth };
-    return { azimuth: look.azimuth, elevation: Math.max(4, look.elevation), plan: false, lean: 0, bearing: look.azimuth };
-  }
   function windowOf(crop) {
     const whole = crop.part || crop, w = Math.min(4, 3 * whole.width / whole.height), h = Math.min(3, 4 * whole.height / whole.width), z = crop.zoom;
     const x = 2 * z - w * (0.5 + (crop.x || 0)), y = 1.5 * z - h * (0.5 + (crop.y || 0));
@@ -8817,17 +10265,20 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     return reach * fieldOf2(extent, { zoom: crop.zoom, width: whole.width, height: whole.height }) * shape * Math.min(2.2, Math.sqrt(Math.max(1, crop.zoom))) / metres;
   }
   function groundProjector(view, crop, aim) {
-    const p = pose2(view), a = p.azimuth * RAD11, e = p.elevation * RAD11;
-    const track = (p.track || 0) * RAD11, c = Math.cos(track), s = Math.sin(track);
-    const d = view.extent * 30, scale = groundScale(view.extent, crop);
+    const plan2 = view.orbital || Number.isFinite(view.radarTrack);
+    const bearing2 = (view.orbital ? 0 : plan2 ? view.radarTrack : view.azimuth + 180) * RAD11;
+    const dip = (plan2 ? 90 : Math.max(2, Math.min(89.9, view.elevation))) * RAD11;
+    const c = Math.cos(bearing2), s = Math.sin(bearing2), down = Math.sin(dip), forward = plan2 ? 0 : Math.cos(dip);
+    const scale = groundScale(view.extent, crop);
+    const range = Math.max(550, Math.min(15e3, scale * crop.width * 1.14));
     return (x, z) => {
       x -= aim.x;
       z -= aim.z;
-      const along2 = x * Math.sin(a) - z * Math.cos(a);
-      const factor = (p.plan ? 1 : d / (d - along2 * Math.cos(e))) / scale;
-      const right = p.plan ? x * c + z * s : -x * Math.cos(a) - z * Math.sin(a);
-      const up = p.plan ? x * s - z * c : -along2 * Math.sin(e);
-      return { x: 0.5 + right * factor / crop.width, y: 0.5 - up * factor / crop.height };
+      const right = x * c + z * s, ahead = x * s - z * c;
+      const depth = range + ahead * forward;
+      if (depth <= 0) return { x: Infinity, y: Infinity };
+      const factor = range / depth / scale;
+      return { x: 0.5 + right * factor / crop.width, y: 0.5 - ahead * down * factor / crop.height };
     };
   }
   function evidenceShown(world2, view, t, size, pir, evidence, frame = frameFor(world2, view.at)) {
@@ -9048,11 +10499,11 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       const f = run[i] > run[i - 1] ? (s - run[i - 1]) / (run[i] - run[i - 1]) : 0;
       return [points[i - 1][0] + (points[i][0] - points[i - 1][0]) * f, points[i - 1][1] + (points[i][1] - points[i - 1][1]) * f];
     };
-    const pose3 = (d, span2) => {
+    const pose2 = (d, span2) => {
       const a = at(d - span2 / 2), b = at(d + span2 / 2), here = at(d);
       return { u: here[0], v: here[1], heading: Math.hypot(b[0] - a[0], b[1] - a[1]) > 1e-6 ? Math.atan2(b[1] - a[1], b[0] - a[0]) / RAD13 : null };
     };
-    return { length: run.at(-1), at, pose: pose3 };
+    return { length: run.at(-1), at, pose: pose2 };
   }
   var laid2 = /* @__PURE__ */ new WeakMap();
   function plan(sortie, spot) {
@@ -9123,8 +10574,8 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       for (const sortie of sorties || []) {
         const wing = sortie.slots.indexOf(slot);
         if (wing < 0 || t < sortie.taxi || t >= sortie.in + WING_DELAY) continue;
-        const pose3 = sortiePose(sortie, wing, t, spot);
-        if (pose3.phase !== "parked") return { slot, sortie: sortie.n, ...pose3 };
+        const pose2 = sortiePose(sortie, wing, t, spot);
+        if (pose2.phase !== "parked") return { slot, sortie: sortie.n, ...pose2 };
       }
       return { slot, sortie: null, phase: "parked", u: spot[0], v: spot[1], y: 0, heading: null };
     });
@@ -9313,11 +10764,11 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
   }
   function pusherPose(sortie, t) {
     if (!sortie) return 0;
-    const period = 2 * Math.PI, ramp2 = 4, span2 = sortie.in - sortie.taxi - ramp2;
+    const period = 2 * Math.PI, ramp = 4, span2 = sortie.in - sortie.taxi - ramp;
     if (!(span2 > 0)) return 0;
     const speed = Math.round(span2 * 41 / period) * period / span2;
     const elapsed = t - sortie.taxi, left = sortie.in - t, edge = Math.min(elapsed, left);
-    const u = edge / ramp2, run = edge < ramp2 ? ramp2 * u ** 3 * (1 - 0.5 * u) : edge - ramp2 * 0.5;
+    const u = edge / ramp, run = edge < ramp ? ramp * u ** 3 * (1 - 0.5 * u) : edge - ramp * 0.5;
     return (elapsed <= left ? run : span2 - run) * speed % period;
   }
   function layout(world2, p, t, ccd) {
@@ -9444,16 +10895,16 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
           const stand = STANDS2[a.slot], parked = Math.PI / 2 + (active ? 0.04 * (a.slot % 3 - 1) : benign ? 0.3 * (rnd() - 0.5) : 0);
           const sortie = a.phase === "parked" ? null : p.sorties.find((s) => s.n === a.sortie && s.slots.includes(a.slot));
           const yaw = a.phase === "air" ? airborneYaw(a, stand, sortie, t) : apronYaw(a, stand, parked);
-          const pose3 = benign ? {} : sortieAttitude(a, stand, sortie, t);
+          const pose2 = benign ? {} : sortieAttitude(a, stand, sortie, t);
           if (!active && !benign) {
-            pose3.prop = pusherPose(sortie, t);
-            pose3.swept = !!sortie && Math.min(t - sortie.taxi, sortie.in - t) >= 1.2;
+            pose2.prop = pusherPose(sortie, t);
+            pose2.swept = !!sortie && Math.min(t - sortie.taxi, sortie.in - t) >= 1.2;
           }
           object(
             active ? "fighter" : benign ? "decoy" : "uav",
             ...reef([a.u, a.v]),
             (REAL_BEARING + 180 - yaw / rad + 360) % 360,
-            { alt: a.y, phase: a.phase, ...pose3 }
+            { alt: a.y, phase: a.phase, ...pose2 }
           );
         }
         if (!active && !benign) for (const x of [-210, 0, 210]) object("van", ...reef([x, -128]));
@@ -9508,8 +10959,8 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
         const sailing = p.parts?.moving;
         if (!benign && sailing?.track && t < sailing.leaves) {
           for (const path2 of harbourPassage(variant, sailing, site)) {
-            const pose3 = path2.at(t);
-            object(path2.kind, pose3.x, pose3.z, pose3.heading, { kn: pose3.kn });
+            const pose2 = path2.at(t);
+            object(path2.kind, pose2.x, pose2.z, pose2.heading, { kn: pose2.kn });
           }
         }
         if (!active && !benign || active && ccd && t >= sailing?.leaves) BERTHS.forEach((x, i) => {
@@ -9610,9 +11061,12 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
         );
       };
       let options = modes();
-      if (mode !== access.mode && (!view.chosen || options.some((o) => o.mode === mode && !o.ok))) {
+      if (mode !== access.mode && (view.chosen?.pir.id !== selected || options.some((o) => o.mode === mode && !o.ok))) {
         view = read2(access.mode);
         options = modes();
+      }
+      if (options.some((o) => o.usual && o.ok && o.mode !== access.mode)) {
+        for (const option of options) option.usual = option.mode === access.mode;
       }
       base.sensors = options;
       base.canLookAhead = !!view.chosen && canGaze(source2);
@@ -9651,7 +11105,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     const smoke = renderScreens && !regional && (view.mode === "EO" || view.mode === "IR") ? [] : null;
     if (smoke && concealed)
       screenPositions(smoke, p, dx, dz);
-    const neighbors = withParts(world2, world2.pirs).filter((n) => n.id !== p.id && afloat(world2, n, t) && km(truthAt(world2, n, t), view.at) <= 70).map((n) => {
+    const neighbors = sim.pirs.filter((n) => n.id !== p.id && afloat(world2, n, t) && km(truthAt(world2, n, t), view.at) <= 70).map((n) => {
       const { x, z } = toLocal(ref, truthAt(world2, n, t));
       const ccd = !!view.scenes?.find((s) => s.pir.id === n.id)?.ccd;
       if (smoke && ccd) screenPositions(smoke, n, x, z);
@@ -9746,7 +11200,6 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       azimuth: look.azimuth,
       elevation: look.elevation,
       slantKm: look.slantKm,
-      radarTrack: view.radarTrack,
       jam: look.jam,
       dazzle: look.dazzle,
       ccd: !!display.ccd,
@@ -9815,7 +11268,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       bumped,
       visible: bumped ? 0 : seen
     };
-    if (taken.view.radarTrack != null) record.radarTrack = taken.view.radarTrack;
+    if (!s.orbital && isRadar(look.mode)) record.projection = "oblique";
     const mate = pir.parts ? sim.pirs.find((q) => pir.of ? q.id === pir.of : q.of === pir.id) : null;
     const also = mate && !bumped ? visible(taken.view, mate) : 0;
     if (also > 0) record.also = also;
@@ -9824,259 +11277,6 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     if (!bumped) record.frame = frame.id;
     record.id = game2.nextId("IMG");
     return game2.addShot(record);
-  }
-
-  // cues.js
-  function reportLate2({ latest, pir }) {
-    if (!latest) return false;
-    if (latest.action === "WITHHOLD") return latest.t > pir.deadline;
-    return latest.delivery.status === "delivered" && latest.delivery.at > pir.deadline;
-  }
-  function needsReport2(state) {
-    return state.status === "open" || state.status === "not delivered" || state.status === "in transit" && reportLate2(state);
-  }
-  function crewNoticeActions(kind, at) {
-    if (!at || at.lost || at.damaged) return ["requirement"];
-    if (kind === "on_station") return ["operate"];
-    if (kind === "contact") return ["operate", "requirement"];
-    if (kind === "crew_search") return ["watch", "hold"];
-    return ["task", "requirement"];
-  }
-  function crewNoticeActive(sim, event, t) {
-    const { asset, pir, kind } = event;
-    const at = aircraftAt(sim, asset, t);
-    if (!at || at.lost || at.damaged) return false;
-    if (!["on_station", "contact", "crew_search", "search_suspended", "search_covered"].includes(kind)) return true;
-    if (at.phase !== "station" || at.pir !== pir || t >= pirAt(sim, pir, t).deadline) return false;
-    if (kind === "contact") return holdAt(sim, asset, t)?.pir === pir;
-    const crew = crewAt(sim, asset, t);
-    if (kind === "search_suspended") return crew?.state === "waiting";
-    if (kind === "crew_search" || kind === "search_covered") return ["search", "examine"].includes(crew?.state);
-    return true;
-  }
-  function planningEvents(game2, cues2) {
-    const times = /* @__PURE__ */ new Set();
-    for (const c of cues2) {
-      times.add(c.t);
-      times.add(c.pass?.end);
-      times.add(c.event?.end);
-      times.add(c.event?.reportBy);
-    }
-    for (const p of game2.sim.pirs) {
-      times.add(p.issued);
-      times.add(p.baseDeadline);
-      for (const change of p.changes) {
-        times.add(change.t);
-        times.add(change.deadline);
-      }
-    }
-    for (const r of game2.log.reports) {
-      times.add(r.t);
-      times.add(r.delivery?.at);
-    }
-    for (const shot of game2.log.shots) times.add(shot.t);
-    return [...times].filter(Number.isFinite).sort((a, b) => a - b).map((t) => ({ t }));
-  }
-  function watchCues(w, game2) {
-    const S = { game: game2, raised: /* @__PURE__ */ new Set(), alert: null };
-    const sim = () => game2.sim;
-    const asked = (id) => requirementId(sim().pirs.find((p) => p.id === id)) || id;
-    function cueList() {
-      if (S.cues && S.cuesRevision === S.game.revision && S.cuesShots === S.game.log.shots.length && S.cuesReports === S.game.log.reports.length) return S.cues;
-      const list = [];
-      for (const e of sim().events) {
-        if ([
-          "on_station",
-          "aircraft_lost",
-          "aircraft_damaged",
-          "turned_away",
-          "fuel",
-          "sat_interrupted",
-          "comms_down",
-          "airspace_closed",
-          "threat",
-          "counter_recon",
-          "air_contact",
-          "air_dispatch",
-          "air_result",
-          "white_event",
-          "tip",
-          "locating",
-          "metoc",
-          "inject",
-          "crew_search",
-          "contact",
-          "contact_lost",
-          "contact_released",
-          "search_exhausted",
-          "search_suspended",
-          "search_covered"
-        ].includes(e.kind) && e.t > 0)
-          list.push({ t: e.t, kind: "event", event: e });
-        if (e.kind === "pir_issued" && e.t > 0) list.push({ t: e.t, kind: "pir", pir: e.pir, event: e });
-      }
-      for (const pir of sim().pirs) {
-        for (const pass of accessList(w, pir, pir.issued, w.duration)) list.push({ t: pass.start, kind: "pass", pass, pir: pir.id });
-        if (!pir.of) {
-          for (const c of [{ t: pir.baseDeadline }, ...pir.changes.map((x) => ({ t: x.deadline }))]) if (c.t - 3600 > pir.issued) list.push({ t: c.t - 3600, kind: "ltiov", pir: pir.id });
-        }
-      }
-      for (const s of S.game.log.shots) if (!s.bumped && s.availableAt > s.t) list.push({ t: s.availableAt, kind: "delivery", shot: s.id, pir: s.pir });
-      const rank = { pir: 0, event: 1, ltiov: 2, pass: 3, delivery: 4 };
-      for (const c of list) c.key = [c.kind, c.t, c.pir || "", c.pass?.sat || "", c.event ? c.event.kind + (c.event.asset || "") + c.event.title : "", c.shot || ""].join(":");
-      S.planTimes = planningEvents(S.game, list);
-      S.cuesReports = S.game.log.reports.length;
-      S.cuesRevision = S.game.revision;
-      S.cues = list.sort((a, b) => a.t - b.t || rank[a.kind] - rank[b.kind]);
-      S.cuesShots = S.game.log.shots.length;
-      return S.cues;
-    }
-    function holds(cue, hold) {
-      const t = cue.t;
-      if (cue.kind === "pass") {
-        if (hold.passes === "off") return false;
-        const pir = pirAt(sim(), cue.pir, t), sat = w.satellites.find((s) => s.id === cue.pass.sat);
-        if (!pir || t >= pir.deadline || hold.passes === "p1" && pir.priority !== 1) return false;
-        if (cue.pass.dark || satelliteStatus(w, sim(), sat, t).down) return false;
-        return needsReport2(requirementState(w, S.game, asked(pir.id), t));
-      }
-      if (cue.kind === "ltiov") {
-        const pir = pirAt(sim(), cue.pir, t);
-        return Math.abs(pir.deadline - 3600 - t) < 1 && needsReport2(requirementState(w, S.game, pir.id, t));
-      }
-      return hold.events || cue.kind === "pir" || ["contact", "air_contact", "air_result"].includes(cue.event?.kind);
-    }
-    function senderOf(cue) {
-      const kind = cue.event?.kind, crew = w.briefing?.speakers || [];
-      const role = kind === "air_result" || kind === "air_dispatch" ? /\bJ2\b/ : kind === "metoc" || kind === "white_event" ? /white cell|metoc/i : cue.kind === "pass" || cue.kind === "delivery" || cue.event?.side === "blue" ? /collection/i : /\bJ2\b/;
-      const who = crew.find((c) => role.test(c.role));
-      return who ? `${who.name} · ${who.role.split(" · ")[0]}` : null;
-    }
-    function describe(c, now) {
-      const { t, pass, event: e, pir, shot } = c;
-      if (c.kind === "pass") {
-        const sat = w.satellites.find((s) => s.id === pass.sat);
-        const target = pirAt(sim(), pir, t);
-        return {
-          tone: "blue",
-          title: `${sat.name} in access · ${pir}`,
-          detail: `${pass.mode} · ${Math.round(pass.end - pass.start)} s · max elevation ${Math.round(pass.maxElevation)}° at ${dtg(pass.tca).slice(3)}
-${target.title}. Best GSD at maximum elevation.`,
-          until: pass.end,
-          pass,
-          actions: ["operate"]
-        };
-      }
-      if (c.kind === "pir") return { tone: "amber", title: e.title, detail: e.detail, actions: ["requirement"] };
-      if (c.kind === "ltiov") {
-        const state = requirementState(w, game2, pir, t);
-        const { latest } = state;
-        const message = !latest ? "No report filed." : reportLate2(state) ? `${latest.id} will arrive after the deadline. Try a faster channel.` : `${latest.id} did not go out. Try another channel.`;
-        return {
-          tone: "amber",
-          title: `${pir} · LTIOV ${dtg(state.pir.deadline)}`,
-          detail: message + "\n" + state.pir.question,
-          due: pir,
-          until: state.pir.deadline,
-          filing: latest?.id,
-          actions: ["report", "requirement"]
-        };
-      }
-      if (c.kind === "delivery") return {
-        tone: "blue",
-        title: shot + " delivered",
-        detail: `Commercial imagery, ${pir}, in the library.`,
-        actions: ["exploit"]
-      };
-      const result = { title: e.title, detail: e.detail, tone: "blue", actions: [] };
-      if (e.kind === "air_contact") {
-        if (!game2.log.airReports?.some((r) => r.contact === e.contact && r.t <= now))
-          result.actions.push("reportAirContact");
-        return { ...result, until: e.reportBy };
-      }
-      if (e.kind === "air_result" || e.kind === "air_dispatch") return { ...result, actions: ["reviewAirCase"] };
-      result.tone = e.severity === "critical" ? "red" : e.side === "blue" ? "blue" : e.severity === "major" ? "amber" : "white";
-      if (["on_station", "contact", "crew_search", "search_exhausted", "contact_lost", "contact_released", "search_suspended", "search_covered"].includes(e.kind)) {
-        result.actions = crewNoticeActions(e.kind, aircraftAt(sim(), e.asset, now));
-        if (result.actions[0] !== "requirement") result.crew = e;
-      } else if (["threat", "airspace_closed", "comms_down", "sat_interrupted", "metoc"].includes(e.kind))
-        result.actions.push("threat");
-      else if (e.pir) result.actions.push("requirement");
-      return result;
-    }
-    function raise(c, now) {
-      S.raised.add(c.key);
-      S.alert = {
-        key: c.key,
-        t: c.t,
-        kind: c.kind,
-        eventKind: c.event?.kind,
-        from: senderOf(c),
-        asset: c.pass?.sat || c.event?.asset,
-        pir: c.pir || c.event?.pir,
-        shot: c.shot,
-        contact: c.event?.contact,
-        ...describe(c, now)
-      };
-    }
-    function active(t) {
-      const a = S.alert;
-      if (!a || a.until && t >= a.until || t < a.t) return null;
-      if (a.due) {
-        const st = requirementState(w, game2, a.due, t);
-        if (st.pir.deadline !== a.until || st.latest?.id !== a.filing || !needsReport2(st)) return null;
-      }
-      if (a.crew && !crewNoticeActive(sim(), a.crew, t)) return null;
-      const { crew, ...view } = a;
-      return view;
-    }
-    function status(t) {
-      const cues2 = cueList();
-      let i = eventIndex(cues2, t, true);
-      while (i < cues2.length && S.raised.has(cues2[i].key)) i++;
-      const cue = active(t);
-      if (!cue) S.alert = null;
-      return { cue, nextCue: cues2[i]?.t ?? w.duration, nextPlan: S.planTimes[eventIndex(S.planTimes, t)]?.t ?? w.duration };
-    }
-    function choose({ mode, t, from: from2 = t, high = from2, hold = {}, saved = {} }) {
-      const options = { passes: "all", events: true, ...hold };
-      const cues2 = cueList();
-      if (mode === "restore") {
-        S.raised = new Set(Array.isArray(saved.raised) ? saved.raised : []);
-        S.alert = null;
-        const c = saved.alert && cues2.find((x) => x.key === saved.alert);
-        if (c && holds(c, options)) raise(c, t);
-      } else if (mode === "dismiss") {
-        S.alert = null;
-      } else if (mode === "manual") {
-        const c = cues2.find((x) => x.t >= high && !S.raised.has(x.key) && holds(x, options));
-        t = c ? c.t : w.duration;
-        if (c) raise(c, t);
-        else S.alert = null;
-      } else if (mode === "auto") {
-        if (t > from2 && t > high) {
-          let chosen;
-          for (let i = eventIndex(cues2, from2, true); i < cues2.length && cues2[i].t <= t; i++) {
-            const c = cues2[i];
-            if (S.raised.has(c.key) || !holds(c, options)) continue;
-            if (!chosen || c.event?.kind === "air_contact") chosen = c;
-            if (c.event?.kind === "air_result") {
-              chosen = c;
-              break;
-            }
-          }
-          if (chosen) raise(chosen, t);
-        }
-      } else throw new Error("Unknown cue selection mode.");
-      return { t, ...status(t) };
-    }
-    function snapshot(high) {
-      return {
-        raised: cueList().filter((c) => c.t >= high - 1 && S.raised.has(c.key)).map((c) => c.key),
-        alert: S.alert?.key ?? null
-      };
-    }
-    return { choose, status, snapshot };
   }
 
   // live-fix.js
@@ -10091,13 +11291,22 @@ ${target.title}. Best GSD at maximum elevation.`,
     const shot = liveExposure(game2, asset, pir, t);
     return shot ? { id: shot.id, until: shot.t + MARK_WITHIN } : null;
   }
+  function insideExposure(shot, ref, place2) {
+    if (!Number.isFinite(place2?.lat) || !Number.isFinite(place2?.lon)) return false;
+    if (shot.orbital || isRadar(shot.mode) && shot.projection !== "oblique") {
+      const centre = shot.aim ? toGeo(ref, shot.aim.x, shot.aim.z) : ref;
+      return km(centre, place2) * 1e3 <= shot.extent * 0.7;
+    }
+    const point = toLocal(ref, place2), project = groundProjector(shot, shot.crop, shot.aim || { x: 0, z: 0 });
+    const { x, y } = project(point.x, point.z);
+    return x >= 0 && x <= 1 && y >= 0 && y <= 1;
+  }
   function markLiveFix(game2, asset, pir, id, t, place2) {
     const shot = liveExposure(game2, asset, pir, t);
     if (!shot || shot.id !== id)
       return { ok: false, why: "Take an exposure and mark it here within 30 s, or use Imagery." };
     const ref = shot.ref || game2.sim.pirs.find((p) => p.id === pir);
-    const centre = shot.aim ? toGeo(ref, shot.aim.x, shot.aim.z) : ref;
-    if (!Number.isFinite(place2?.lat) || !Number.isFinite(place2?.lon) || km(centre, place2) * 1e3 > shot.extent * 0.7)
+    if (!insideExposure(shot, ref, place2))
       return { ok: false, why: "Point outside " + id + ". Mark the fix inside the exposure." };
     return game2.markFix(shot.id, place2, t);
   }
@@ -10145,6 +11354,10 @@ ${target.title}. Best GSD at maximum elevation.`,
     forgetGames();
     const next = openGame(w, save ? { getItem: () => JSON.stringify(save), setItem() {
     } } : null);
+    if (!save && Number.isSafeInteger(req.commandSeed) && req.commandSeed > 0) {
+      next.log.command = 1;
+      next.log.commandSeed = req.commandSeed;
+    }
     void next.sim;
     game = next;
     world = w;
@@ -10179,7 +11392,7 @@ ${target.title}. Best GSD at maximum elevation.`,
   }
   function aircraftRow(a, t) {
     const sim = game.sim, at = aircraftAt(sim, a.id, t), flight = flightAt(world, sim, a, t);
-    const { movement, ...pose3 } = flight || {};
+    const { movement, ...pose2 } = flight || {};
     const endurance = (a.endurance_hours || 0) * 3600;
     const started = at.launchedAt ?? (a.holding ? -km(a.holding, a.home) / a.speed_kmh * 3600 : t);
     const fuel = at.lost ? 0 : at.airborne ? Math.max(0, endurance - (t - started)) : endurance;
@@ -10196,7 +11409,7 @@ ${target.title}. Best GSD at maximum elevation.`,
       leave,
       crew: crewAt(sim, a.id, t),
       assignment: assignment(game, a.id, t, at),
-      flight: { ...pose3, roll: movement?.roll ?? null, lift: movement?.lift ?? null, down: movement?.down ?? null }
+      flight: { ...pose2, roll: movement?.roll ?? null, lift: movement?.lift ?? null, down: movement?.down ?? null }
     };
   }
   function satelliteRow(a, t) {
@@ -10217,11 +11430,11 @@ ${target.title}. Best GSD at maximum elevation.`,
   }
   function standing(t) {
     return { at: t, rows: pirsAt(game.sim, t).map((p) => {
-      const { pir, held, pending, status, latest } = requirementState(world, game, p.id, t);
+      const { pir, held, pending: pending2, status, latest } = requirementState(world, game, p.id, t);
       return {
         ...pick(pir, "id title priority deadline"),
         held: held.length,
-        pending: pending.length,
+        pending: pending2.length,
         status,
         latest: latest?.id || null
       };
@@ -10229,9 +11442,13 @@ ${target.title}. Best GSD at maximum elevation.`,
   }
   function eventRows(t, limit, offset = 0, full = false) {
     const events = game.sim.events, end = Math.max(0, eventIndex(events, t) - offset);
-    return events.slice(Math.max(0, end - limit), end).reverse().map((e) => ({ ...full ? e : pick(e, "id t kind side severity title asset pir contact reportBy request"), text: e.detail || "" }));
+    return events.slice(Math.max(0, end - limit), end).reverse().map((e) => ({ ...full ? e : pick(e, "id t kind side severity asset pir contact reportBy request"), title: eventTitle(e), text: e.detail || "" }));
   }
   function fieldAircraft(view, sim, t, selected, point, follow) {
+    if (point.phase === "taxi-in" || point.phase === "rollout" || point.phase === "roll" && point.lift == null) {
+      const pose2 = taxiInView(world, selected, point.movement ? point : flightAt(world, sim, selected, t));
+      if (pose2) view.taxiView = pose2;
+    }
     view.visitors = visitors(world, sim, t, selected.home.id);
     view.blue = fieldBlue(world, sim, t, selected, view.visitors);
     if (follow) view.trafficFollow = followTraffic(world, sim, t, selected, point, view.visitors);
@@ -10272,6 +11489,12 @@ ${target.title}. Best GSD at maximum elevation.`,
     }
     return view;
   }
+  function reportView(report, t, summary = false) {
+    const data = summary ? pick(report, "id t pir action version type retryOf delivery reading certainty channel") : report;
+    if (report.action === "ESCALATE") return { ...data, adjudication: whiteExtension(game.sim, report.pir, report.t) ?? void 0 };
+    const { deadline } = requirementAt(report.pir, t);
+    return { ...data, receipt: deliveryAt(report, deadline, t) };
+  }
   function read(req, t) {
     const sim = game.sim, targets = targetsAt(sim, t);
     const p = targets.find((p2) => p2.id === req.pir) || targets[0];
@@ -10288,6 +11511,7 @@ ${target.title}. Best GSD at maximum elevation.`,
     if (game.sim !== sim) return read({ ...req, detectIntercept: false }, t);
     return {
       t,
+      command: game.log.command === 1,
       duration: world.duration,
       intercept,
       ...cues.status(t),
@@ -10305,7 +11529,7 @@ ${target.title}. Best GSD at maximum elevation.`,
       passes,
       channels: channelsAt(world, sim, t),
       shots: shots.map((s) => ({ ...pick(s, "id t asset pir mode gsd availableAt bumped"), delivered: delivered(s, t), exploited: !!s.finding })),
-      reports: reports.map((r) => pick(r, "id t pir action version type delivery reading certainty channel")),
+      reports: reports.map((r) => reportView(r, t, true)),
       intercepts: (game.log.intercepts || []).filter((c) => c.t <= t && c.lossAt > t),
       airReports: (game.log.airReports || []).filter((c) => c.t <= t),
       plan: req.plan && p ? {
@@ -10318,7 +11542,7 @@ ${target.title}. Best GSD at maximum elevation.`,
   function imageData(shot, pir) {
     const { mode, gsd, radarTrack } = shot, radar2 = isRadar(mode);
     const angle = (d) => Math.round(d) + "°";
-    const bearing3 = (d) => String(Math.round(d)).padStart(3, "0") + "°";
+    const bearing2 = (d) => String(Math.round(d)).padStart(3, "0") + "°";
     return {
       sensor: MODE_TEXT[mode],
       tier: TIER_TEXT[tierOf(gsd)],
@@ -10327,15 +11551,15 @@ ${target.title}. Best GSD at maximum elevation.`,
       required: TIER_TEXT[pir.min_res],
       aimed: partOfShot(world, shot),
       elevation: angle(shot.elevation),
-      azimuth: bearing3(shot.azimuth),
+      azimuth: bearing2(shot.azimuth),
       slant: Math.round(shot.slantKm) + " km",
       cloud: radar2 ? "not a factor" : pct(shot.cloud),
       ...radar2 ? {} : { sun: angle(shot.sun) },
-      ...radarTrack == null ? {} : { track: bearing3(Math.round(radarTrack) % 360) }
+      ...radarTrack == null ? {} : { track: bearing2(Math.round(radarTrack) % 360) }
     };
   }
   function worksheet(req, t) {
-    const shot = check(game.log.shots.find((s) => s.id === req.shot), "Unknown exposure.");
+    const shot = check(shotsAt(game, t).find((s) => s.id === req.shot), "Unknown exposure.");
     check(delivered(shot, t), "Exposure has not been delivered.");
     const pir = requirementAt(shot.pir, t), spec = worksheetFor(pir, isMoving(world, pir));
     return {
@@ -10368,9 +11592,9 @@ ${target.title}. Best GSD at maximum elevation.`,
       channel: ""
     };
   }
-  function reportSources({ pir, held, pending }, cites, t) {
+  function reportSources({ pir, held, pending: pending2 }, cites, t) {
     const parts = pir.parts ? [[pir.id, pir.parts.fixed.name], [pir.parts.moving.target, pir.parts.moving.name]] : [[pir.id, "Sources"]];
-    const groups2 = parts.map(([id, name]) => {
+    const groups3 = parts.map(([id, name]) => {
       const shots = held.filter((s) => s.pir === id);
       const ready = shots.filter((s) => s.finding);
       const cited = ready.filter((s) => cites.includes(s.id));
@@ -10381,8 +11605,8 @@ ${target.title}. Best GSD at maximum elevation.`,
       finding: findingLine(shot),
       note: shot.finding?.note?.trim().slice(0, 80)
     }]));
-    const due = Object.fromEntries(pending.map((s) => [s.id, dtg(s.availableAt)]));
-    return { groups: groups2, rows, due };
+    const due = Object.fromEntries(pending2.map((s) => [s.id, dtg(s.availableAt)]));
+    return { groups: groups3, rows, due };
   }
   function draft(req, t) {
     const pir = requirementAt(req.draft?.pir || req.pir, t), value = { ...req.draft, pir: pir.id };
@@ -10398,7 +11622,7 @@ ${target.title}. Best GSD at maximum elevation.`,
       problems: draftProblems(world, game, value, t),
       readings: READINGS,
       certainty: CERTAINTY,
-      actions: ACTIONS,
+      actions: actionsFor(game),
       limits: LIMITS2,
       applicable: Array.from(applicableLimits(pir, state.held.filter((s) => value.cites?.includes(s.id)), t, state.pending.length)),
       channels: channelsAt(world, game.sim, t),
@@ -10458,6 +11682,7 @@ ${target.title}. Best GSD at maximum elevation.`,
       case "updateShot": {
         check(b?.finding && Array.isArray(b.finding.answers), "A worksheet must have answers.");
         const image = check(game.log.shots.find((s) => s.id === a), "Unknown exposure.");
+        check(Number.isFinite(b.finding.t) && b.finding.t <= world.duration, "Invalid worksheet time.");
         check(delivered(image, b.finding.t), "Exposure has not been delivered.");
         result = game.updateShot(a, { finding: b.finding });
         break;
@@ -10512,6 +11737,10 @@ ${target.title}. Best GSD at maximum elevation.`,
         return pick(world, "id seed label epoch duration meta briefing speakers narratives doctrine sectors bases comms");
       case "save":
         return { save: game.log, cues: cues.snapshot(req.high ?? t) };
+      case "agentNext":
+        return agentNext(game, req);
+      case "agentCommit":
+        return agentCommit(game, req);
       case "fieldSound":
         return fieldSound(world, game, t, req);
       case "radio":
@@ -10528,6 +11757,8 @@ ${target.title}. Best GSD at maximum elevation.`,
         return draft(req, t);
       case "redOrders":
         return redOrders(world, game, req.t);
+      case "debriefReplay":
+        return debriefReplay(world, game, req.t);
       case "outbrief":
         return { html: printableOutbrief(world, game, t) };
       case "standing":
@@ -10539,7 +11770,7 @@ ${target.title}. Best GSD at maximum elevation.`,
         return { grade: gradeSheet(world, game, requirementAt(shot.pir, t), shot) };
       }
       case "report":
-        return { report: check(reportsAt(game, t).find((r) => r.id === req.report), "Unknown report.") };
+        return { report: reportView(check(reportsAt(game, t).find((r) => r.id === req.report), "Unknown report."), t) };
       case "exposureField":
         return capture(
           game,

@@ -30,7 +30,10 @@ function compare(saved,html){
   forgetGames();
   const game=openGame(world,{getItem:()=>JSON.stringify(saved),setItem(){}});
   const prior=reference.downloadOutbrief(world,game,t);
-  const normalized=html.replace(/<meta http-equiv="Content-Security-Policy"[^>]+>/,'').replace('overflow-wrap:anywhere;','');
+  const normalized=html.replace(/<meta http-equiv="Content-Security-Policy"[^>]+>/,'').replace('overflow-wrap:anywhere;','')
+    .replace(/<small class="ob-tip">[^<]*<\/small>/g,'').replace(/ <span class="ob-close">[^<]*<\/span>/,'');
+  assert.equal(html.match(/class="ob-tip"/g).length,9);
+  assert.ok(html.includes(new Date(Date.parse(world.epoch)+1000*t).toISOString().slice(0,10)));
   assert.equal(normalized,prior);
   assert.match(html,/default-src 'none'/);
   assert.doesNotMatch(html,/<(?:script|iframe|object|embed|link|form|img|a)\b|\b(?:src|href|onload|onclick)=|url\s*\(/i);

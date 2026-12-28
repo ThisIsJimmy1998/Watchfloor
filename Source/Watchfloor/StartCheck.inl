@@ -36,21 +36,22 @@ else if(N==4) {
         Advance(wf::Day);
         ReviewSlot=Game.save();
     }
-    if(!Press(9,Mouse,Mid-257,784) || PreviewFrame<16) return;
+    if(!Press(9,Mouse,Mid-340,850) || PreviewFrame<16) return;
     if(!Require(Page==Screen::Log && Game.now==wf::Day-1 && Game.highWater==wf::Day &&
         !ReviewSlot.IsEmpty(),TEXT("review just before close"))) return;
 }
 else if(N==5 || N==6) {
     if(N==5) {
         if(!Press(1,Mouse,268,H-139)) return;
-        if(PreviewFrame==5 && !Require(Page==Screen::Log && Game.now==wf::Day && Rate==0,TEXT("clamped + 1 m"))) return;
-        if(!Press(7,Mouse,W-140,H-139)) return;
+        // Advancing to 24:00 exits replay immediately, even while paused.
+        if(PreviewFrame==5 && !Require(Page==Screen::End && Game.now==wf::Day && Rate==0 &&
+            Game.save()==ReviewSlot,TEXT("closed watch restored on + 1 m"))) return;
     } else {
-        if(!Press(1,Mouse,Mid-257,784) || !Press(5,EKeys::One)) return;
+        if(!Press(1,Mouse,Mid-340,850) || !Press(5,EKeys::One)) return;
         if(PreviewFrame==8 && !Require(Page==Screen::Desk && Game.now==wf::Day-1,TEXT("completed watch on map"))) return;
         if(!Press(9,Mouse,Edge+524,32)) return;
     }
-    if(!Press(13,Mouse,Mid-55,215) || PreviewFrame<22) return;
+    if(!Press(13,Mouse,Mid-160,134) || PreviewFrame<22) return;
     if(!Require(Page==Screen::End && Rate==0 && !Rewinding && Game.now==wf::Day && Game.save()==ReviewSlot &&
         OutTab==2 && RedOrders.Data["stages"].count()==3 && !WatchSummary.object(),TEXT("reopen final OPFOR decisions"))) return;
 }

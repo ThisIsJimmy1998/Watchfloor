@@ -29,6 +29,7 @@
             Low=FMath::Min(Low,Corner); High=FMath::Max(High,Corner);
         }
         if(High-Low>(Small?3.6:8.)) return;
+        if(Scene==0) FarmMargin(X,Y,Angle,L*.49,W*.49,false);
 
         // Keep each parcel's appearance stable if the footprint list changes.
         const uint32 Key=uint32(FMath::RoundToInt(X*16.))*0x85ebca6bu ^
@@ -109,7 +110,7 @@
                 const float Tone=Count>1?Finish.FRandRange(.78f,1.10f):1.f;
                 const float SheetFinish=Matte+Patina.FRandRange(-.036f,.036f);
                 Solid.Quad(Ridge+Apex*M0,Ridge+Apex*M1,Edge+DX*M1,Edge+DX*M0,
-                    Metal*Tone*(Small && ((Key>>6)%6u)==0u && S<0.?.76f:1.f),Paint,SheetFinish);
+                    Metal*Tone*(Small && ((Key>>6)%6u)==0u && S<0.?.76f:1.f),FAirsideDetail::SheetRoof,SheetFinish);
             }
             if(Setback>0.)
             {
@@ -126,9 +127,26 @@
                 Solid.Quad(Edge+DX*S-Down,Edge-DX*S-Down,Edge-DX*S,Edge+DX*S,Trim);
             }
         }
-        // Small infill shares walls with both gable and hip roofs. Reserve
-        // individual windows, yards and roof fittings for the primary grid.
-        if(Small) return;
+        // The small footprint set also contains houses. Treat near ones as
+        // inhabited, leaving narrow outbuildings and distant sheds alone.
+        if(Small)
+        {
+            if(L>=5. && W>=3.5 && Distance<900. && !Shed)
+            {
+                const double Side=Key&1u ? 1.:-1.;
+                const FVector Front=Foot+Side*(B+V*.04);
+                const FVector R=U*Side*FMath::Min(.89,.13*L),T=Up*.51;
+                const FVector Mid=Front-A*.40-Up*1.42;
+                Solid.Quad(Mid+R-T,Mid-R-T,Mid-R+T,Mid+R+T,Pane,Paint,.32f);
+                const FVector J=U*Side*.49;
+                const FVector Entry=Front+A*.42-Up*WallHeight;
+                Solid.Quad(Entry+J,Entry-J,Entry-J+Up*2.1,Entry+J+Up*2.1,Trim);
+                const FVector End=Foot+Side*(A+U*.04)-Up*1.48;
+                const FVector Q=V*(Side*.69);
+                Solid.Quad(End-Q-T,End+Q-T,End+Q+T,End-Q+T,Pane,Paint,.32f);
+            }
+            return;
+        }
         // Close the underside of the overhang where the sloping panels
         // extend beyond the wall plane. Use the existing warehouse doors.
         if(!Flat) Solid.Quad(Foot-DX-DY,Foot-DX+DY,Foot+DX+DY,Foot+DX-DY,Trim);
@@ -180,6 +198,15 @@
                     const FVector T=Up*.61;
                     const FLinearColor Glass=Pane*Finish.FRandRange(.66f,1.32f);
                     Solid.Quad(Mid+S*R-T,Mid-S*R-T,Mid-S*R+T,Mid+S*R+T,Glass,Paint,.34f);
+                    if(Close && Distance<545.)
+                    {
+                        // Projecting jamb and sill use real depth and cast
+                        // small shadows onto the recessed window plane.
+                        const FVector Post=Mid+V*(S*.028),Bar=U*(S*.038);
+                        Solid.Quad(Post+Bar-T,Post-Bar-T,Post-Bar+T,Post+Bar+T,Wall*.79f);
+                        const FVector FrontLip=V*(S*.18),Sill=Mid-T;
+                        Solid.Quad(Sill+S*R,Sill-S*R,Sill-S*R+FrontLip,Sill+S*R+FrontLip,Wall*.78f);
+                    }
                 }
             }
             if(S>0. && (Key%7u)==0u) Beacon(Front-Up*1.53,.52,Color(0xe1964f)*.37f);

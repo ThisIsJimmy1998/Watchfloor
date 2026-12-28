@@ -44,6 +44,31 @@ struct FFieldGeometry
 {
     struct FFace { FVector P[4],Normal; FLinearColor Color; };
     std::vector<FFace> Faces;
+    struct FOrders
+    {
+        void Append(std::initializer_list<int> Seq)
+        {
+            const int K=*Seq.begin();
+            assert(std::vector<int>(Seq)==std::vector<int>({K,K+2,K+1,K,K+3,K+2}));
+        }
+    } Indices;
+    int Corner=0;
+    int Vertex(FVector Point,FVector Normal,FLinearColor Ink,int,float)
+    {
+        if(Corner==0) Faces.push_back({{},Normal,Ink});
+        auto& F=Faces.back();
+        assert(std::abs(F.Normal.Dot(Normal)-1.)<1.e-10 && F.Color==Ink);
+        const int Index=4*int(Faces.size()-1)+Corner;
+        F.P[Corner]=Point;
+        Corner=(Corner+1)%4;
+        if(Corner==0)
+        {
+            const auto* P=F.P;
+            for(int J:{1,2})
+                assert(FVector::CrossProduct(P[J]-P[0],P[J+1]-P[0]).Dot(Normal)>1.e-12);
+        }
+        return Index;
+    }
     void Quad(FVector A,FVector B,FVector C,FVector D,FLinearColor Ink,int,float)
     {
         Faces.push_back({{A,B,C,D},FVector::CrossProduct(B-A,D-A).GetSafeNormal(),Ink});

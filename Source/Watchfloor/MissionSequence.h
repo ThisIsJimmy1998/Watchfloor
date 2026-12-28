@@ -2,16 +2,25 @@
 #include <algorithm>
 #include <vector>
 
-// The original cast.js and transmission.js use presentation milliseconds.
-// The exercise clock remains parked until the analyst leaves this screen.
+// All timestamps use media milliseconds. This clock is independent of the watch.
 namespace WatchMission
 {
 struct FSequence
 {
     std::vector<std::vector<int>> Times;
+    std::vector<int> Durations;
     int Index=0;
     double Age=0;
-    bool Running=false, Finished=false;
+    bool Running=false, Finished=false, Captions=true;
+    bool Muted=false, VoiceFault=false;
+    int MeterSpeaker=-1, QueuedBytes=0;
+    std::vector<float> Meter;
+    double LastTick=0;
+    static constexpr int Handoff=680, WindowMs=24;
+    float Level(int Offset) const {
+        const int N=int(Age/WindowMs)-Offset;
+        return !Muted && !VoiceFault && Running && Receiving() && MeterSpeaker==Index && N>=0 && N<int(Meter.size())?Meter[N]:0.f;
+    }
 
     template<class C> static bool Abbreviation(const C* Text,int End)
     {
@@ -45,46 +54,49 @@ struct FSequence
             else if(Ch==';' || Ch==':' || Ch==0x2014) Ms+=240;
             else if((Ch=='.' || Ch=='?' || Ch=='!') && !Abbreviation(Text,I)) Ms+=430;
         }
+        // Fallback for text-only or legacy material. Recorded lines replace both
+        // the complete timing track and the end of the spoken clip.
+        Durations.push_back(At.empty()?0:At.back()+300);
     }
     int Count() const { return int(Times.size()); }
-    int End() const { return Times[Index].empty()?0:Times[Index].back(); }
+    int End() const { return Durations[Index]; }
     int Visible() const {
         const auto& At=Times[Index];
         return int(std::upper_bound(At.begin(),At.end(),Age)-At.begin());
     }
     bool Receiving() const { return Age<End(); }
     bool Last() const { return Index+1==Count(); }
-    void Choose(int I) { Index=I; Age=0; Finished=Running=false; }
-    void Previous() { Running=false; if(Index>0) Choose(Index-1); }
-    void Reveal() { if(Receiving()) Age=End(); }
-    void Play() {
-        if(Running) { Running=false; return; }
-        if(Finished) Choose(0);
-        else if(!Receiving()) Age=End();
+    void Choose(int I, double Fraction=0.) {
+        Index=std::clamp(I,0,Count()-1);
+        Age=double(End())*std::clamp(Fraction,0.,1.);
+        Finished=false;
         Running=true;
     }
-    bool Advance() {
-        if(Receiving()) { Reveal(); return false; }
-        Running=false;
-        if(Last()) return true;
-        Choose(Index+1);
-        return false;
+    void Play() {
+        if(Finished) Choose(0);
+        else Running=!Running;
     }
     void Tick(double Milliseconds,bool Foreground) {
-        if(!Foreground) { Running=false; return; }
+        if(!Foreground) Running=false;
+        if(!Running) return;
         Age+=Milliseconds;
-        if(!Running || Age<End()+1500.) return;
-        if(Last()) { Running=false; Finished=true; }
-        else { ++Index; Age=0; }
+        if(Age<End()) return;
+        if(Last()) { Age=End(); Running=false; Finished=true; }
+        else if(Age>=End()+Handoff) Choose(Index+1);
     }
 };
 
+// The HUD supplies a canvas at least 1440 x 900. Keep the active speaker
+// close to 16:9 even on ultrawide displays. Never crop a remote tile.
 struct FLayout
 {
-    const float Span,X,Y,Top,Picture,Bottom,Chapter;
-    static constexpr float Body=636.f;
+    const float Span, X, Y, Top, Picture, Side, Bottom, Track, Chapter;
+    static constexpr float Body=630.f, SideWidth=352.f, Guest=198.f, Gap=14.f;
     FLayout(float Width,float Height):
-        Span(std::min(Width-112.f,1512.f)),X((Width-Span)*.5f),Y((Height-830.f)*.5f),
-        Top(Y+70),Picture(std::min(Span*.36f,526.f)),Bottom(Top+Body+29),Chapter((Span-364)/3) {}
+        Span(std::min(Width-80.f,1496.f)), X((Width-Span)*.5f), Y((Height-900.f)*.5f),
+        Top(Y+116), Picture(Span-SideWidth-Gap), Side(X+Picture+Gap),
+        Bottom(Top+Body+38), Track(X+217), Chapter((Picture-241.f)/3.f) {}
+    float Tile(int I) const { return Top+I*(Guest+Gap); }
+    float Progress(int I) const { return Track+Chapter*I; }
 };
 }

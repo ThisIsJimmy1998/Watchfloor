@@ -90,24 +90,28 @@ public:
     bool heavy=false;
     // A single pending planner order can opt out of the normal crew search.
     bool holdDatum=false;
-    bool begin(const FString& directory,int newSeed,bool heavyLoad,const FString& record={},bool restart=false);
+    bool begin(const FString& directory,int newSeed,bool heavyLoad,const FString& record={},bool restart=false,int commandSeed=0);
     FString save();
     bool open(int pir) const;
     void select(int pir,int asset,bool planning=false);
     void advance(double seconds);
     // Choosing Next event consumes one eligible hold. Real-time frames only
     // raise a notice and do not change the operator's clock rate.
-    double nextEvent();
-    void autoCue(double targetTime);
+    double nextEvent(double limit=-1);
+    bool deferredCue=false;
+    void cellUpdate();
+    void autoCue(double targetTime,double limit=-1);
     void dismissCue();
     J cue;
     std::string holdPasses="all";
     bool holdEvents=true;
     bool task(int asset, int pir, bool standoff=false);
     bool recall(int asset,bool fuel=false);
+    bool selectMode(int asset,int index);
     bool cycleMode(int asset);
     bool lookAhead(int asset,bool lock=false);
-    bool steerView(int asset,double yaw,double pitch,double fov);
+    // A zoom may preserve an existing heading lock. Explicit steering unlocks.
+    bool steerView(int asset,double yaw,double pitch,double fov,bool keepHeadingLock=false);
     void returnToCue();
     Camera camera(int asset) const;
     double exposureField(int asset);
@@ -137,7 +141,7 @@ private:
 
     double nextCueTime=Day, nextPlanTime=Day;
     J holdSettings() const;
-    double chooseCue(const char* mode,double targetTime,const J& saved=J());
+    double chooseCue(const char* mode,double targetTime,const J& saved=J(),double limit=-1);
     J activeLook;
     double motionAt=-1;
     std::optional<Camera> siteFrame;

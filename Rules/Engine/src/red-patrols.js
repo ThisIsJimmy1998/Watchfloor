@@ -68,13 +68,14 @@ function redirect(ship,t,to,duration,reason,basis) {
   return true;
 }
 
-export function reviewPatrols(fleet,t,forecast) {
+export function reviewPatrols(fleet,t,forecast,plan) {
   const moves=[];
   for (const ship of fleet) {
     const last=ship.changes.at(-1);
     if (ship.reserve || t<last.t+last.duration) continue;
     const p=forecast.find(o=>o.sector===ship.sector);
-    const suspicious=(p?.confidence||0)>=.35;
+    const threshold=plan==='screen' || plan==='recon' ? .2 : plan==='deceive' ? .55 : .35;
+    const suspicious=(p?.confidence||0)>=threshold;
     const radius=suspicious?11.25:ship.radius;
     if (!redirect(ship,t,radius,3600,suspicious?'investigate':'patrol',p?.reports||[])) continue;
     moves.push({id:ship.id,sector:ship.sector,reason:ship.changes.at(-1).reason});

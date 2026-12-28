@@ -1,4 +1,5 @@
 #include "WatchSim.h"
+#include "LaunchLine.h"
 
 #include <algorithm>
 #include <cmath>
@@ -84,8 +85,8 @@ Sim::Sim() {
                {"Andersen",{13.574830982,144.915284873},65.73208}}};
 }
 
-bool Sim::begin(const FString& directory,int newSeed,bool heavyLoad,const FString& data,bool restart) {
-    J reply=rules.open(directory,newSeed,heavyLoad,data,restart);
+bool Sim::begin(const FString& directory,int newSeed,bool heavyLoad,const FString& data,bool restart,int commandSeed) {
+    J reply=rules.open(directory,newSeed,heavyLoad,data,restart,commandSeed);
     if(!reply["ok"].b()) { message=reply["why"].s(); return false; }
     const J saved=J::parse(data);
     seed=int(saved["seed"].n(newSeed));
@@ -274,6 +275,8 @@ void Sim::sampleFieldMotion(bool settle) {
     frame.set(TEXT("visitors"),view["visitors"]);
     frame.set(TEXT("blue"),view["blue"]);
     frame.set(TEXT("redAir"),view["redAir"]);
+    if(activeLook["taxiView"].object() && view["taxiView"].object())
+        frame.set(TEXT("taxiView"),view["taxiView"]);
     activeLook=frame;
 }
 void Sim::refresh(bool withPlan) {
@@ -285,6 +288,7 @@ void Sim::refresh(bool withPlan) {
     if(!project(rules.call(requestData))) UE_LOG(LogTemp,Warning,TEXT("Watch read failed: %s"),UTF8_TO_TCHAR(message.c_str()));
 }
 bool Sim::action(const char* op,const TArray<J>& args) {
+    if(now>=Day){ message="The watch is closed."; return false; }
     if(now<highWater-.00001){ message="Return to the latest time to issue decisions."; return false; }
     auto requestData=obj({{"op","action"},{"action",op},{"args",array(args)}});
     if(FCStringAnsi::Strcmp(op,"order")==0) requestData.set(TEXT("orderReceipt"),true);
@@ -318,9 +322,10 @@ void Sim::advance(double seconds) {
 J Sim::holdSettings() const {
     return obj({{"passes",holdPasses},{"events",holdEvents}});
 }
-double Sim::chooseCue(const char* mode,double targetTime,const J& saved) {
+double Sim::chooseCue(const char* mode,double targetTime,const J& saved,double limit) {
     const J reply=rules.call(obj({{"op","cue"},{"mode",mode},{"from",now},{"t",targetTime},
-        {"high",highWater},{"hold",holdSettings()},{"saved",saved}}));
+        {"high",highWater},{"hold",holdSettings()},{"saved",saved},{"limit",limit}}));
+    deferredCue=reply["deferred"].b();
     if(!reply["ok"].b()) {
         message=reply["why"].s("Alert unavailable.");
         UE_LOG(LogTemp,Warning,TEXT("Watch alert failed: %s"),UTF8_TO_TCHAR(message.c_str()));
@@ -330,12 +335,17 @@ double Sim::chooseCue(const char* mode,double targetTime,const J& saved) {
     nextCueTime=reply["nextCue"].n(Day);
     return reply["t"].n(now);
 }
-void Sim::autoCue(double targetTime) {
+void Sim::autoCue(double targetTime,double limit) {
     if(std::isfinite(targetTime) && targetTime>highWater && targetTime>=nextCueTime)
-        chooseCue("auto",std::min(targetTime,Day));
+        chooseCue("auto",std::min(targetTime,Day),J(),limit);
 }
-double Sim::nextEvent() {
-    return chooseCue("manual",now);
+double Sim::nextEvent(double limit) {
+    return chooseCue("manual",now,J(),limit);
+}
+void Sim::cellUpdate() {
+    plan=J(); planAsOf=-1;
+    nextCueTime=now;
+    refresh(planning);
 }
 void Sim::dismissCue() {
     chooseCue("dismiss",now);
@@ -385,10 +395,13 @@ bool Sim::lookAhead(int asset,bool lock) {
     refreshView();
     return camera(asset).freeLook;
 }
-bool Sim::steerView(int asset,double yaw,double pitch,double fov) {
-    if(!observing || !camera(asset).freeLook || !std::isfinite(yaw) ||
-       !std::isfinite(pitch) || !std::isfinite(fov) || fov<=0.) return false;
-    gaze=obj({{"yaw",yaw},{"pitch",pitch},{"fov",fov}});
+bool Sim::steerView(int asset,double yaw,double pitch,double fov,bool keepHeadingLock) {
+    if(!observing || !std::isfinite(yaw) || !std::isfinite(pitch) ||
+       !std::isfinite(fov) || fov<=0.) return false;
+    const Camera current=camera(asset);
+    if(!current.freeLook) return false;
+    gaze=obj({{"yaw",yaw},{"pitch",pitch},{"fov",fov},
+              {"locked",keepHeadingLock && current.headingLocked}});
     refreshView();
     return camera(asset).freeLook;
 }
@@ -399,17 +412,26 @@ void Sim::returnToCue() {
     cueSensor=-1;
     refreshView();
 }
+bool Sim::selectMode(int asset,int index) {
+    if(!valid(assets,asset) || asset!=viewing || !valid(assets[asset].modes,index) ||
+       assets[asset].sensor==index) return false;
+    const auto option=activeLook["sensors"][index];
+    if(!option["ok"].b()) {
+        message=option["why"].s("This sensor is unavailable for this look.");
+        return false;
+    }
+    // Selecting the usual mode returns control to the automatic profile.
+    manualSensor=option["usual"].b()?-1:index;
+    if(gaze.object()) refreshView(); else refresh();
+    message=std::string(name(assets[asset].mode()))+" selected.";
+    return true;
+}
 bool Sim::cycleMode(int asset) {
     if(!valid(assets,asset) || asset!=viewing) return false;
     const auto& current=assets[asset];
-    const auto modes=activeLook["sensors"];
     for(int offset=1;offset<int(current.modes.size());++offset) {
         const int index=(current.sensor+offset)%int(current.modes.size());
-        if(!modes[index]["ok"].b()) continue;
-        manualSensor=modes[index]["usual"].b()?-1:index;
-        if(gaze.object()) refreshView(); else refresh();
-        message=std::string(name(assets[asset].mode()))+" selected.";
-        return true;
+        if(selectMode(asset,index)) return true;
     }
     message="No other sensor is available for this look.";
     return false;
@@ -488,17 +510,24 @@ Camera Sim::camera(int asset,const J& look) const {
         if(phase=="climb" && t>=LaunchSeconds) { c.status="In transit";return c; }
         c.live=true; c.field=a.field; c.mode=band(look["mode"].s()); c.fov=67;
         c.night=look["solar"]["elevation"].n()<0;
-        c.along=35; c.height=1.35; c.pitch=-2;
+        c.along=WatchLaunch::RollStart(c.field); c.height=1.35; c.pitch=-2;
         if(a.lift>0 && a.roll>=0 && now>=a.roll && t<LaunchSeconds) {
             const double duration=std::max(1.,a.lift-a.roll);
             const double speed=58;
             const double lift=std::max(0.,t);
             const double run=t<0 ? .5*speed*(duration+t)*(duration+t)/duration : .5*speed*duration+speed*t+.25*t*t;
-            c.along+=run;
+            // Join the original accelerated roll without a jump in pose,
+            // speed or liftoff point. Preserve every airborne sight line.
+            c.along+=run+(35.-c.along)*FMath::SmoothStep(0.,duration,t+duration);
             c.height+=5.7*(lift-2.*(1.-std::exp(-lift*.5)));
             c.pitch+=5.*FMath::SmoothStep(-3.,2.,t)-11.*FMath::SmoothStep(2.,23.,t);
             c.status="Takeoff roll   /   "+fields[a.field].name;
             if(t>=0) c.status="Launch   "+std::to_string(int(std::ceil(LaunchSeconds-t)))+" s";
+        } else if((phase=="taxi-in" || phase=="roll" || phase=="rollout") && look["taxiView"].object()) {
+            // The rules apron is schematic. An abandoned takeoff gets
+            // this pose from roll through braking and the paved return.
+            const auto apron=look["taxiView"];
+            c.along=apron["x"].n(); c.lateral=apron["y"].n(); c.yaw=apron["yaw"].n();
         } else if(phase=="final" || phase=="descent" || phase=="rollout" || phase=="taxi-in") {
             const auto& f=fields[c.field];
             double north=(pose["lat"].n(f.loc.lat)-f.loc.lat)*111195.,east=(pose["lon"].n(f.loc.lon)-f.loc.lon)*111195.*std::cos(f.loc.lat*UE_PI/180.);
@@ -511,9 +540,8 @@ Camera Sim::camera(int asset,const J& look) const {
             // The visible taxi and line-up must also be independent of the
             // wind-selected end of the runway used by the physical sim.
             const double f=a.roll>0?FMath::SmoothStep(a.roll-28.,a.roll-6.,now):0.;
-            c.along=35.-28.*sin(f*UE_PI);
-            c.lateral=-68.*(1.-f);
-            c.yaw=90.*(1.-f);
+            const auto poseOnLink=WatchLaunch::Taxi(c.field,f);
+            c.along=poseOnLink.x; c.lateral=poseOnLink.y; c.yaw=poseOnLink.yaw;
             if(phase=="taxi"||phase=="lineup") c.status="Taxiing   /   "+fields[a.field].name;
             else if(phase=="hold") c.status=a.phase==Phase::Queued?"Queued for departure":"Holding short";
         }

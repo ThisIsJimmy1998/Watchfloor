@@ -77,7 +77,7 @@ Rules::~Rules()=default;
 J Rules::call(const J& request) {
     return vm ? vm->send(request.dump()) : error(TEXT("No exercise loaded."));
 }
-J Rules::open(const FString& directory,int seed,bool heavy,const FString& resume,bool restart) {
+J Rules::open(const FString& directory,int seed,bool heavy,const FString& resume,bool restart,int commandSeed) {
     const FString file=FPaths::ConvertRelativePathToFull(directory/TEXT("Exercise.json"));
     J saved=J::parse(resume);
     // A snapshot may be taken while reviewing old imagery. The full log and
@@ -117,7 +117,7 @@ J Rules::open(const FString& directory,int seed,bool heavy,const FString& resume
     // Do not parse and round-trip the 11,528 orbital samples through Unreal's
     // numeric serializer. Pass the original compiler output to JSON.parse intact.
     const auto record=saved["record"].dump();
-    J state=candidate->send(FString::Printf(TEXT("{\"op\":\"open\",\"world\":%s,\"save\":%s,\"t\":%.17g}"),*world,*record,resume.IsEmpty()?0.:Latest));
+    J state=candidate->send(FString::Printf(TEXT("{\"op\":\"open\",\"world\":%s,\"save\":%s,\"commandSeed\":%d,\"t\":%.17g}"),*world,*record,commandSeed,resume.IsEmpty()?0.:Latest));
     if(!state["ok"].b()) return error(state["why"].str(TEXT("Exercise could not be opened.")));
     auto payload=J::parse(world);
     if(!payload["id"].has() || state["pirs"].count()==0 || state["aircraft"].count()!=7 ||

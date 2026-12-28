@@ -5,6 +5,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
+from feed_pixels import check_clean, shutter_box
 
 from variant_views import verify_views
 
@@ -40,10 +41,12 @@ for frame in range(1, 54):
         assert middle.std() > 2, f'No scene detail in {frame}'
 
 # The first capture is made by clicking the actual button. Check that the
-# saved exposure is a full frame and that the HUD bars are both absent.
+# saved exposure is a full frame and both instrument bands are absent.
 still = load(slot / 'Frame-0001.png')
+x,y,r,b = (round(k*scale) for k in shutter_box())
+check_clean(still[y:b,x:r])
 for strip in (still[:round(55*scale)], still[-round(60*scale):]):
-    assert strip.mean() > 50 and strip.std() > 3, 'UI bars in saved exposure'
+    assert strip.mean() > 50 and strip.std() > 3, 'UI in saved exposure'
 assert (slot / 'Frame-0001.png.view').is_file()
 
 
@@ -83,7 +86,7 @@ def check_exposure_review(source,shown):
     print(f'Receipt p95 error {np.percentile(errs,95):.2f}, Fit mean {np.abs(review-fitted).mean():.2f} levels.')
 
 
-x0,y0,x1,y1 = (round(k*scale) for k in (620-42*8/9,762,620+42*8/9,804))
+x0,y0,x1,y1 = (round(k*scale) for k in (620-42*8/9,695,620+42*8/9,737))
 with Image.open(args.run / 'QA-16.png') as receipt:
     shown = np.asarray(receipt.crop((x0,y0,x1,y1)).convert('RGB'))
 check_exposure_review(still,shown)

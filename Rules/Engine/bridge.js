@@ -1,11 +1,12 @@
 // One active watch per JSContext. No callbacks, wall time, browser state or external I/O.
 import './binary.js';
+import {whiteExtension} from './src/white-cases.js';
 import {boardAt} from './board.js';
 import {radioSession} from './airfield-radio.js';
 import {fieldSound} from './field-sound.js';
 import {fieldFlyby} from './flyby.js';
 import {visitors} from './visitors.js';
-import {fieldBlue} from './field-blue.js';
+import {fieldBlue,taxiInView} from './field-blue.js';
 import {assignment,orderReceipt} from './orders.js';
 import {followTraffic} from './traffic-follow.js';
 import {picture} from './picture.js';
@@ -13,10 +14,12 @@ import {dtg,pct,sunLocal} from './src/geo.js';
 import {moonPlace} from './src/star-catalogue.js';
 import {cloudFraction} from './src/weather-field.js';
 import * as rules from './src/game.js';
+import {agentNext, agentCommit} from './src/agent-cells.js';
 import * as sensors from './src/sensors.js';
 import * as reporting from './src/reporting.js';
-import {assess, gradeSheet} from './src/scoring.js';
+import {assess, gradeSheet, deliveryAt} from './src/scoring.js';
 import {printableOutbrief,redOrders} from './outbrief.js';
+import {debriefReplay} from './debrief-replay.js';
 import {UNDETERMINED, worksheetFor} from './src/target-data.js';
 import {isMoving, requirementId} from './src/tracks.js';
 import {flightAt} from './src/blue-flight.js';
@@ -24,7 +27,7 @@ import {FREE} from './src/sensor-aim.js';
 import {km} from './src/geo.js';
 import {positionAt, eventIndex} from './src/timeline.js';
 import {camera, capture, replayShot} from './camera.js';
-import {watchCues,needsReport} from './cues.js';
+import {watchCues,needsReport,eventTitle} from './cues.js';
 import {passForecast} from './pass-plan.js';
 import {liveHint,markLiveFix} from './live-fix.js';
 import {fixReadout} from './fix-readout.js';
@@ -42,6 +45,10 @@ function open(req) {
   rules.forgetGames();
   const next = rules.openGame(w, save ? {getItem: () => JSON.stringify(save), setItem() {}} : null);
   // Evaluate before replacing the existing session so a bad watch cannot destroy it.
+  if (!save && Number.isSafeInteger(req.commandSeed) && req.commandSeed > 0) {
+    next.log.command = 1;
+    next.log.commandSeed = req.commandSeed;
+  }
   void next.sim;
   game = next;
   world = w;
@@ -99,9 +106,15 @@ function standing(t) {
 function eventRows(t,limit,offset=0,full=false) {
   const events = game.sim.events, end = Math.max(0,eventIndex(events,t)-offset);
   return events.slice(Math.max(0,end-limit),end).reverse().map(e => ({...(full ? e :
-    pick(e, 'id t kind side severity title asset pir contact reportBy request')),text:e.detail || ''}));
+    pick(e, 'id t kind side severity asset pir contact reportBy request')),title:eventTitle(e),text:e.detail || ''}));
 }
 function fieldAircraft(view,sim,t,selected,point,follow) {
+  // A full read strips the nested movement object from the aircraft row.
+  // Use the same original pose on both the full and motion-only lens.
+  if(point.phase==='taxi-in' || point.phase==='rollout' || (point.phase==='roll' && point.lift==null)) {
+    const pose=taxiInView(world,selected,point.movement?point:flightAt(world,sim,selected,t));
+    if(pose)view.taxiView=pose;
+  }
   view.visitors=visitors(world,sim,t,selected.home.id);
   view.blue=fieldBlue(world,sim,t,selected,view.visitors);
   if(follow) view.trafficFollow=followTraffic(world,sim,t,selected,point,view.visitors);
@@ -152,6 +165,14 @@ function lensFor(req,t,p,selected,aircraft) {
   }
   return view;
 }
+// Keep the original dispatch for the audit trail. A courier may still be
+// travelling, and the deadline in force on receipt can change after filing.
+function reportView(report,t,summary=false) {
+  const data=summary ? pick(report,'id t pir action version type retryOf delivery reading certainty channel') : report;
+  if (report.action==='ESCALATE') return {...data,adjudication:whiteExtension(game.sim,report.pir,report.t) ?? undefined};
+  const {deadline}=requirementAt(report.pir,t);
+  return {...data, receipt:deliveryAt(report,deadline,t)};
+}
 function read(req,t) {
   const sim = game.sim, targets = rules.targetsAt(sim,t);
   const p = targets.find(p => p.id === req.pir) || targets[0];
@@ -168,14 +189,14 @@ function read(req,t) {
   const intercept = req.detectIntercept && sensors.isAircraft(selected) && (view?.live || existing)
     ? game.intercept(selected.id,t) : existing || null;
   if (game.sim !== sim) return read({...req, detectIntercept:false},t);
-  return {t, duration:world.duration, intercept, ...cues.status(t),
+  return {t, command:game.log.command===1, duration:world.duration, intercept, ...cues.status(t),
     extensions:world.meta.escalations-game.log.escalations.filter(e=>e.t<=t).length, revision:game.revision, seq:game.log.seq,
     next:sim.events[nextIndex]?.t ?? world.duration, eventCount:nextIndex, events:eventRows(t,req.eventLimit ?? 12),
     ...pick(scores,'score band tradecraft collection'), losses:scores.aircraft,
     pirs:targets.map(x => pirRow(x,t)), aircraft,
     satellites:sats.map(a => satelliteRow(a,t)), passes, channels:rules.channelsAt(world,sim,t),
     shots:shots.map(s => ({...pick(s,'id t asset pir mode gsd availableAt bumped'), delivered:rules.delivered(s,t), exploited:!!s.finding})),
-    reports:reports.map(r => pick(r,'id t pir action version type delivery reading certainty channel')),
+    reports:reports.map(r => reportView(r,t,true)),
     intercepts:(game.log.intercepts || []).filter(c => c.t <= t && c.lossAt > t),
     airReports:(game.log.airReports || []).filter(c => c.t <= t),
     plan:req.plan && p ? {...Object.fromEntries(planes.map(a => [a.id,rules.taskingOptions(world,sim,a,p,t)])),
@@ -196,7 +217,7 @@ function imageData(shot,pir) {
     ...(radarTrack==null?{}:{track:bearing(Math.round(radarTrack)%360)})};
 }
 function worksheet(req,t) {
-  const shot = check(game.log.shots.find(s => s.id === req.shot),'Unknown exposure.');
+  const shot = check(rules.shotsAt(game,t).find(s => s.id === req.shot),'Unknown exposure.');
   check(rules.delivered(shot,t),'Exposure has not been delivered.');
   const pir = requirementAt(shot.pir,t), spec = worksheetFor(pir, isMoving(world,pir));
   return {shot, place:spec.place, keys:spec.keys, parts:spec.parts, undetermined:UNDETERMINED, finding:shot.finding,
@@ -246,7 +267,7 @@ function draft(req,t) {
     reportSources(state,value.cites,t) : undefined;
   return {pir:pir.id, sources, cites:value.cites, retry:retryForDraft(state,value,t,req.replay),
     text:reporting.compose(world,game,value,t), problems:reporting.draftProblems(world,game,value,t),
-    readings:reporting.READINGS, certainty:reporting.CERTAINTY, actions:reporting.ACTIONS, limits:reporting.LIMITS,
+    readings:reporting.READINGS, certainty:reporting.CERTAINTY, actions:reporting.actionsFor(game), limits:reporting.LIMITS,
     applicable:Array.from(reporting.applicableLimits(pir,state.held.filter(s => value.cites?.includes(s.id)),t,state.pending.length)),
     channels:rules.channelsAt(world,game.sim,t), escalation:rules.canEscalate(world,game,pir.id,t)};
 }
@@ -280,6 +301,7 @@ function action(name,args,receipt) {
     case 'updateShot': {
       check(b?.finding && Array.isArray(b.finding.answers),'A worksheet must have answers.');
       const image=check(game.log.shots.find(s=>s.id===a),'Unknown exposure.');
+      check(Number.isFinite(b.finding.t) && b.finding.t<=world.duration,'Invalid worksheet time.');
       check(rules.delivered(image,b.finding.t),'Exposure has not been delivered.');
       result=game.updateShot(a,{finding:b.finding}); break;
     }
@@ -320,6 +342,8 @@ function dispatch(req) {
     case 'picture': return picture(world,game,t,req.details);
     case 'brief': return pick(world,'id seed label epoch duration meta briefing speakers narratives doctrine sectors bases comms');
     case 'save': return {save:game.log,cues:cues.snapshot(req.high ?? t)};
+    case 'agentNext': return agentNext(game,req);
+    case 'agentCommit': return agentCommit(game,req);
     case 'fieldSound': return fieldSound(world,game,t,req);
     case 'radio': return radio(req,t);
     case 'cue': return cues.choose({...req,t});
@@ -328,6 +352,7 @@ function dispatch(req) {
     case 'worksheet': return worksheet(req,t);
     case 'draft': return draft(req,t);
     case 'redOrders': return redOrders(world,game,req.t);
+    case 'debriefReplay': return debriefReplay(world,game,req.t);
     case 'outbrief': return {html:printableOutbrief(world,game,t)};
     case 'standing': return standing(t);
     case 'assess': return assess(world,game,t);
@@ -335,7 +360,7 @@ function dispatch(req) {
       const shot=worksheet(req,t).shot;
       return {grade:gradeSheet(world,game,requirementAt(shot.pir,t),shot)};
     }
-    case 'report': return {report:check(rules.reportsAt(game,t).find(r => r.id === req.report),'Unknown report.')};
+    case 'report': return {report:reportView(check(rules.reportsAt(game,t).find(r => r.id === req.report),'Unknown report.'),t)};
     case 'exposureField': return capture(game,check(sensors.findCollector(world,req.asset),'Unknown collector.'),
       targetAt(req.pir,t),t,req,true);
     case 'shot': return {camera:replayShot(game,worksheet(req,t).shot,req.renderScreens)};

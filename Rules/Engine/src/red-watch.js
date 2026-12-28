@@ -79,7 +79,7 @@ export function assessPicture(reports,t) {
   return {forecast,fields:[...fields.values()],plots:[...latest.values()].filter(r=>r.count)};
 }
 
-export function createRedWatch(world,legacyPasses=false) {
+export function createRedWatch(world,legacyPasses=false,command=null) {
   const {duration,seed,bases}=world;
   const sectors=Object.values(world.sectors), ids=sectors.map(s=>s.id).sort();
   const stations=stationsOf(world);
@@ -102,8 +102,15 @@ export function createRedWatch(world,legacyPasses=false) {
     if (!bases[base]) return;
     flights.push(scoutFlight(world,id,base,from,until,type,ordered));
   }
-  function scramble(system,t) {
-    fighters.push(patrolFlight(world,system,t));
+  function scramble(system,t,reassignment) {
+    const flight=patrolFlight(world,system,t);
+    if (reassignment?.relieves) {
+      const previous=fighters.find(f=>f.id===reassignment.relieves);
+      previous.end=t;
+      flight.start=t;
+      flight.transfer=reassignment.origin;
+    }
+    fighters.push(flight);
     return system.id;
   }
   function dispatch(t) {
@@ -111,10 +118,17 @@ export function createRedWatch(world,legacyPasses=false) {
     // Routine reconnaissance sorties rotate between fields. A specific
     // commander order can send another one to a field that needs a look.
     const type=(visit+(seed&1))%2 ? 'MALE':'HALE';
+    // The standing plan guides routine collection between decisions.
+    // Only readings already delivered to Red can influence a new sortie.
+    const picture=command && assessPicture(reports,t);
     const option=b=> {
       const seen=lastSeen.get(b)??-1;
       const away=flights.some(f=>f.base===b && t<f.end);
-      return (away?-4:0)+(seen<0?2:Math.min(1,(t-seen)/(6*HOUR)))+
+      const field=picture?.fields.find(f=>f.base===b);
+      const interest=command?.plan==='recon' && !field ? 1 :
+        command?.plan==='screen' && field?.reach.some(id=>picture.forecast.some(p=>p.sector===id)) ? .8 :
+        command?.plan==='disrupt' && field?.count ? .6 : 0;
+      return interest+(away?-4:0)+(seen<0?2:Math.min(1,(t-seen)/(6*HOUR)))+
         (bases[b].hosts?.includes(type) ? .22 : 0)+.24*roll(seed,'patrol:'+visit+':'+b);
     };
     const base=fields.slice().sort((a,b)=>option(b)-option(a))[0];
@@ -186,11 +200,12 @@ export function createRedWatch(world,legacyPasses=false) {
         time:r.t,report:r.id});
     }
     for (const r of plots) add('aircraft_detection',{sector:r.sector,source:r.source,t_detected:r.t,
-      count:r.count,report:r.id});
+      count:r.count,report:r.id,...(command ? {repeated:reports.some(o=>o.sector===r.sector &&
+        o.source===r.source && o.count && o.noticed<=t && o.t<r.t && t-o.t<MEMORY)} : {})});
     for (const p of forecast) add('anticipated_activity',p);
     for (const ship of fleet) if (ship.reserve)
       add('own_picket',{sector:ship.sector,transit:picketTransit(ship,t)});
-    const patrols=reviewPatrols(fleet,t,forecast);
+    const patrols=reviewPatrols(fleet,t,forecast,command?.plan);
     reviews.push({t,forecast,patrols,fields:fields.map(r=>r.id),tracks:plots.map(r=>r.id)});
   }
   return {state,launch,scramble,scan,observe};

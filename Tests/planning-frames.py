@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
+from feed_pixels import check_clean, check_ready, shutter_box
 
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('run',type=Path)
@@ -133,11 +134,13 @@ for i,live in ((1,25),(2,35)):
         rgb=np.asarray(saved_frame.resize((64,36)).convert('RGB'))
         assert ((rgb[:,:,0]>230)&(rgb[:,:,1]<80)).mean()<.1,(i,'F5 enabled Shader Complexity')
         originals[i]=signature(saved_frame)
+        check_ready(crop(live,shutter_box()))
+        check_clean(np.asarray(saved_frame.crop(tuple(round(k*scale) for k in shutter_box())).convert('RGB')))
         # Both shots are daylight passes. The shutter must clear the
-        # control rails and the actual sight, including on the vendor order.
+        # instruments and the actual sight, including on the vendor order.
         for top,bottom in ((6,62),(824,892)):
             strip=saved_frame.crop((0,round(top*scale),size[0],round(bottom*scale))).convert('L')
-            assert np.asarray(strip).mean()>50 and np.asarray(strip).std()>3,(i,'HUD rail in PNG')
+            assert np.asarray(strip).mean()>50 and np.asarray(strip).std()>3,(i,'HUD in PNG')
         box=(774,424,826,476)
         raw=saved_frame.crop(tuple(round(k*scale) for k in box)).convert('RGB')
         diff=abs(crop(live,box)-np.asarray(raw,dtype=np.int16)).mean(axis=2)
@@ -157,14 +160,14 @@ def matches(n,box,index):
 
 # Delayed orders get a clock and ETA with no picture. The released frame
 # has its own thumbnail and Review control in the same receipt.
-receipt=(574,754,1026,813)
-thumbnail=(620-42*8/9,762,620+42*8/9,804)
+receipt=(574,687,1026,746)
+thumbnail=(620-42*8/9,695,620+42*8/9,737)
 changed(25,26,receipt,10)
 changed(35,36,receipt,10)
-assert gold(26,(602,765,638,801))>55 and gold(26,(916,768,1017,799))>30,'Missing order clock or ETA'
-assert (crop(26,(586,766,654,800)).max(axis=2)<75).mean()>.8,'Order leaked a thumbnail'
+assert gold(26,(602,698,638,734))>55 and gold(26,(916,701,1017,732))>30,'Missing order clock or ETA'
+assert (crop(26,(586,699,654,733)).max(axis=2)<75).mean()>.8,'Order leaked a thumbnail'
 matches(36,thumbnail,2)
-r,g,b=np.moveaxis(crop(36,(928,768,1013,801)),-1,0)
+r,g,b=np.moveaxis(crop(36,(928,701,1013,734)),-1,0)
 assert ((g>160)&(b>128)&(g>r+50)).sum()/scale**2>30,'Missing Review control'
 for n in (27,44):
     assert crop(n,(70,182,344,333)).max()<90,(n,'delayed image visible early')

@@ -4,6 +4,14 @@
 
 namespace WatchLens
 {
+// The cue can frame a moving contact more widely than the authored extent.
+// Step from the displayed span and never store travel beyond either end stop.
+inline float StepSiteZoom(double Span,double Extent,double Narrow,double Wide,double Factor)
+{
+    const double Next=std::clamp(Span/std::max(.01,Factor),Narrow,Wide);
+    return std::clamp(float(Extent/Next),.025f,128.f);
+}
+
 inline double SiteRange(double Span,bool Plan)
 {
     return std::clamp(Span*(Plan?2.2:1.14),550.,15000.);

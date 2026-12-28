@@ -52,3 +52,20 @@ test('live fix rejects a fixed requirement and commercial imagery awaiting deliv
   assert.equal(action('liveFix',pending.asset,pending.pir,pending.id,pending.t,pending.ref).ok,false);
   assert.deepEqual(request('save').save.fixes,[]);
 });
+
+test('a live mark on an oblique exposure uses the frozen frame, including the distant edge',()=>{
+  const asset='MQ9-3',pir='PIR-1',t=13200,pan={x:320,z:-170};
+  request('open',{world});
+  action('order',asset,pir,'close',0,{search:true});
+  for (const mode of ['EO','IR','SAR']) {
+    const shot=action('capture',asset,pir,mode,t,{pan,width:1600,height:900}).result;
+    assert.ok(shot.elevation<15);
+    const b=(shot.azimuth+180)*Math.PI/180;
+    const mark=(right,ahead)=>action('liveFix',asset,pir,shot.id,t+1,toGeo(shot.ref,
+      pan.x+shot.extent*(Math.cos(b)*right+Math.sin(b)*ahead),
+      pan.z+shot.extent*(Math.sin(b)*right-Math.cos(b)*ahead)));
+    assert.equal(mark(.55,0).ok,false,'past the right edge');
+    assert.equal(mark(0,-5).ok,false,'behind the camera');
+    assert.equal(mark(0,.9).ok,true,'inside the foreshortened far side');
+  }
+});

@@ -8,20 +8,28 @@ void ACoralHUD::DrawIntercept(const FString& Remaining)
     if(Rate>1) Rate=1;
     ResumeRate=1;
     Clean=false;
-    const float X=W/2-290,Y=H/2-124;
-    Plate(X,Y,580,292,9,Ink(0x745c3c));
-    Plate(X+1,Y+1,578,290,8,Panel);
-    Plate(X+2,Y+19,4,46,2,Gold);
-    Label(TEXT("OPFOR / J-20"),X+26,Y+22,28,Gold,1);
-    Label(Utf(Game.assets[Asset].id),X+554,Y+30,17,Paper,2,2,244);
-    Fill(X+26,Y+67,528,1,Rule);
-    // J20.warning must be legible even when the radio is muted.
-    Label(TEXT("前方无人机，你正在进入限制空域。立即转向，离开该空域！"),X+26,Y+82,18,Paper,6,0,528);
-    Label(TEXT("Retask to withdraw"),X+26,Y+119,17,Fog,5);
-    const bool Proceed=Button(TEXT("Proceed"),X+26,Y+168,263,52);
-    const bool Retask=Button(TEXT("Retask"),X+298,Y+168,256,52,1);
-    Label(TEXT("Staying on course risks loss in"),W/2+53,Y+258,17,Fog,5,2,326);
-    Label(Remaining,W/2+98,Y+258,18,Gold,2,1);
+    // Keep the centre of the sight and the live shutter clear. The warning
+    // repeats the radio call even when audio is muted.
+    const float X=W/2-352,Y=H-322;
+    Plate(X,Y,704,188,7,Ink(0xae3d47));
+    Plate(X+1,Y+1,702,186,6,Ink(0x101720));
+    Fill(X+1,Y+6,4,176,AlertRed);
+    const float AX=X+37;
+    Stroke(AX,Y+16,AX-13,Y+39,AlertRed,2);
+    Stroke(AX,Y+16,AX+13,Y+39,AlertRed,2);
+    Stroke(AX-13,Y+39,AX+13,Y+39,AlertRed,2);
+    Stroke(AX,Y+24,AX,Y+31,AlertRed,2.6f);
+    Disc(AX,Y+35,1.5f,AlertRed);
+    Label(TEXT("OPFOR  /  J-20 INTERCEPT"),X+62,Y+14,22,AlertRed,1,0,330);
+    Label(Utf(Game.assets[Asset].id),X+519,Y+18,16,Paper,2,2,123);
+    Fill(X+24,Y+52,495,1,Ink(0x593442));
+    Label(TEXT("前方无人机，你正在进入限制空域。立即转向，离开该空域！"),X+24,Y+63,17,Ink(0xff7477),6,0,496);
+    Label(TEXT("Turn away immediately. Leave restricted airspace."),X+24,Y+91,16,Paper,5,0,496);
+    Fill(X+539,Y+18,1,92,Ink(0x593442));
+    Label(TEXT("LOSS IN"),X+620,Y+25,15,AlertRed,2,1);
+    Label(Remaining,X+620,Y+49,34,AlertRed,2,1,146);
+    const bool Proceed=Button(TEXT("Proceed   /   Recall cannot prevent loss"),X+24,Y+126,322,46,0,15);
+    const bool Retask=Button(TEXT("Retask"),X+358,Y+126,322,46,1);
     if(!Proceed && !Retask) return;
     // Identify this warning by aircraft and time. The rules own the recall
     // and the revised loss time, including across a save and reload.
@@ -68,6 +76,7 @@ void ACoralHUD::ReviewTime(double T)
         Game.shots[ReferenceIndex].id:std::string();
     Game.observing=false;
     Game.review(T);
+    if(Game.now>=wf::Day) Page=Screen::End;
     if(Game.pirs.empty() || Game.assets.empty()) return;
     // Rewind visits this path every tick. Reuse only the exact displayed
     // exposure in this watch, and recheck delivery independently for B.
@@ -209,9 +218,11 @@ void ACoralHUD::DrawLog()
     }
     else if(Ops.Tab==Briefing)
     {
-        Heading=Ops.Brief["briefing"]["title"].str();
-        for(const J& E:Ops.Brief["briefing"]["speakers"].items())
-            Add(E["label"].str(),E["still"].str(),E["label"].str(),E,Teal);
+        auto Brief=Ops.Brief["briefing"];
+        BriefTranscript(Brief);
+        Heading=Brief["title"].str();
+        for(const J& E:Brief["speakers"].items())
+            Add(E["label"].str(),E["name"].str(),E["role"].str(),E,Teal);
         for(const J& E:Events) if(E["kind"].s()=="metoc") Add(E["id"].str(),E["title"].str(),Clock(E["t"].n()),E,Ice);
     }
     else if(Ops.Tab==Conditions)
@@ -503,7 +514,7 @@ void ACoralHUD::DrawLog()
             for(auto Key:{"low","medium","high","very_high"}) Paragraph(Meta["res_tiers"][Key].str());
             Paragraph(FString::Printf(TEXT("Commercial imagery normally arrives after %.0f hours. Surge delivery takes %.0f hours."),
                 Meta["commercial_latency_hours"].n(),Meta["surge_latency_hours"].n()));
-            Paragraph(FString::Printf(TEXT("%d of %d LTIOV extensions remain. Request one in the final %.0f hours for %.0f additional hours, up to the end of the watch."),
+            Paragraph(FString::Printf(TEXT("%d of %d extension requests remain. Apply in the final %.0f hours. White may grant up to %.0f additional hours within the watch."),
                 Game.extensions,int(Meta["escalations"].n()),Meta["extension_window_hours"].n(),Meta["extension_hours"].n()));
         }
         else if(Row.ID==TEXT("catalog")) {

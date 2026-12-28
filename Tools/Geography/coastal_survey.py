@@ -10,8 +10,10 @@ import numpy as np
 from scipy import ndimage as ndi
 from pathlib import Path
 import argparse
+from PIL import Image
 
-from survey import SAVED, AREAS, COAST, axes, legacy, local, write, project
+from survey import SAVED, AREAS, COAST, GEO, NAMES, OUT, axes, legacy, levels, local, lonlat, write, project
+from terrain import read_layers
 
 def depth_model(path):
     with path.open('rb') as src:
@@ -164,18 +166,74 @@ def bake(name,model,trees):
         rgba=rgb
     write(name,rgba)
 
+# Same local metre frame as the two WFE meshes. The northward offset
+# covers the inland part of the oblique view. The eastern edge of Yalong
+# remains inside the archive's highest resolution tiles.
+HAINAN_LAND = (-13056, -15360, 24576, 4096)
+
+
+def bake_hainan_land(name):
+    """Extend only M_Land's pigment. The water shader keeps the original chart."""
+    left,top,span,size = HAINAN_LAND
+    offset = (np.arange(size)+.5)*(span/size)
+    east,south = left+offset,top+offset
+    rgb = np.empty((size,size,3),np.uint8)
+    # Require archive coverage throughout. Silently falling back to the
+    # coarser basemap could put a straight edge across the sensor image.
+    for j in range(0,size,128):
+        rows = slice(j,j+128)
+        coords = lonlat(name,east[None,:],south[rows,None])
+        rgb[rows] = read_layers(GEO,levels()[-1:],*coords)[1]
+    # Restore local contrast lost to resampling, with bounded highlights
+    # on pale sand and roofs. Work one channel at a time to bound memory.
+    for channel in rgb.transpose(2,0,1):
+        band = channel.astype('f4')
+        band += np.clip((band-ndi.gaussian_filter(band,1.8))*.47,-17,17)
+        channel[:] = np.clip(np.rint(band),0,255)
+
+    # Recover the harbour's existing canopy shading and clearings. Align
+    # source and destination pixel centres in metres and match the
+    # original M_Land survey feather at the edge of the inset.
+    stem = 'T_'+NAMES[name]
+    x0,y0,w,h,nx,ny = AREAS[name]
+    with Image.open(OUT/(stem+'.jpg')) as original:
+        assert original.size==(nx,ny)
+        inset = np.asarray(original.convert('RGB'))
+    cols = slice(*np.searchsorted(east,[x0,x0+w]))
+    rows = slice(*np.searchsorted(south,[y0,y0+h]))
+    u,v = np.meshgrid((east[cols]-x0)/w,(south[rows]-y0)/h)
+    rim = np.minimum(np.minimum(u,1.-u),np.minimum(v,1.-v))
+    weight = np.clip((rim-.001)/.042,0,1)
+    weight = weight*weight*(3.-2.*weight)
+    for channel,source in zip(rgb[rows,cols].transpose(2,0,1),inset.transpose(2,0,1)):
+        colour = ndi.map_coordinates(source,(v*ny-.5,u*nx-.5),order=1,mode='nearest')
+        channel[:] = np.rint(colour*weight+channel*(1.-weight))
+    target = OUT/(stem+'Land.jpg')
+    Image.fromarray(rgb).save(target,quality=94,subsampling=0,optimize=True)
+    print(target.name,size,size,'frame',left,top,span,span,flush=True)
+
+
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--depth',type=Path,default=SAVED/'GeoInputs/HHU24SWDSCS.nc')
     parser.add_argument('--trees',type=Path)
-    parser.add_argument('--subi-only',action='store_true',
+    mode=parser.add_mutually_exclusive_group()
+    mode.add_argument('--hainan-land-only',action='store_true',
+                      help='Extend the two existing Hainan surveys over the inland meshes')
+    mode.add_argument('--subi-only',action='store_true',
                         help='Rebuild the Subi colour texture from local tiles only')
     args=parser.parse_args()
     if args.subi_only:
         bake('subi',None,None)
+        raise SystemExit(0)
+    if args.hainan_land_only:
+        for key in ('yulin','yulin-west'):
+            bake_hainan_land(key)
         raise SystemExit(0)
     if args.trees is None:
         parser.error('--trees is required for a full coastal bake')
     model=depth_model(args.depth)
     for key in COAST:
         bake(key,model,args.trees)
+    for key in ('yulin','yulin-west'):
+        bake_hainan_land(key)

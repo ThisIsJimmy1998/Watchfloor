@@ -95,6 +95,7 @@ void ACoralHUD::RunPreview()
         }
         return Success;
     };
+#include "SensorPairs.inl"
 #include "FootprintCheck.inl"
 #include "RetaskCheck.inl"
 #include "NightCheck.inl"
@@ -142,10 +143,10 @@ void ACoralHUD::RunPreview()
         case 13: Game.cycleMode(0); break;
         case 14: View(14700,"MQ9-1","PIR-1"); Game.cycleMode(0); Game.cycleMode(0); break;
         case 15: View(14785,"LEGION-6","PIR-3"); break;
-        case 16: MX=W-178; MY=H-42; Click=true; break;
+        case 16: MX=W*.5f-40; MY=H-72; Click=true; break;
         case 17:
             if(!Require(Game.shots.size()==1 && Picture && !ReceiptID.IsEmpty(),TEXT("capture"))) return;
-            MX=W/2+170; MY=H-117; Click=true;
+            MX=W/2+170; MY=H-184; Click=true;
             break;
         case 18: {
             if(Game.shots.empty()) return;

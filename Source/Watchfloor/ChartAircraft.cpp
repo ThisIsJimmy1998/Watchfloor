@@ -11,7 +11,7 @@ bool PaintAircraft(int Model,int Width,double Degrees,double Scale,std::uint8_t*
     if(!RGBA || Model<0 || Model>4 || Width<8 || Width>512 || !std::isfinite(Degrees) ||
         !std::isfinite(Scale) || Scale<=0.) return false;
     // Oversample at the *displayed* angle. A post-rotation of a 24 px
-    // bitmap loses antennae, tips and the narrow fork of the pusher.
+    // bitmap loses antennae, wingtips and the fork of the tail.
     constexpr int Samples=4;
     const int N=Width*Samples;
     std::vector<std::uint8_t> Buffer(N*N*4,0);
@@ -31,15 +31,15 @@ bool PaintAircraft(int Model,int Width,double Degrees,double Scale,std::uint8_t*
     CGContextSetLineWidth(C,2.*Scale*50./Art);
     CGContextSetRGBStrokeColor(C,2./255,25./255,39./255,1.);
     CGMutablePathRef P=CGPathCreateMutable();
-    enum ELayer { Outline,Enamel,Trim,Prop,Hub };
+    enum ELayer { Outline,Enamel,Trim };
     const auto Paint=[&](ELayer Layer)
     {
-        if(Layer==Outline || Layer==Prop)
+        if(Layer==Outline)
         {
             CGContextAddPath(C,P);
             CGContextStrokePath(C);
         }
-        constexpr unsigned Colors[]={0x75dcff,0xf2ffff,0x287699,0xd5f4ff,0xffc56d};
+        constexpr unsigned Colors[]={0x75dcff,0xf2ffff,0x287699};
         const unsigned Rgb=Colors[Layer];
         CGContextSetRGBFillColor(C,(Rgb>>16)/255.,((Rgb>>8)&255)/255.,(Rgb&255)/255.,1.);
         CGContextAddPath(C,P);

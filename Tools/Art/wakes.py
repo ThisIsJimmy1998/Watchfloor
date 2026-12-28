@@ -26,14 +26,15 @@ def node(kind, x, y, **settings):
     return obj
 
 
-def expression(y, code, scalar=False, **inputs):
+def expression(y, code, scalar=False, four=False, **inputs):
     pins = []
     for name in inputs:
         pin = u.CustomInput()
         pin.set_editor_property('input_name', name)
         pins.append(pin)
     custom = node('Custom', -470, y, code=code, inputs=pins, output_type=(
-        u.CustomMaterialOutputType.CMOT_FLOAT1 if scalar else u.CustomMaterialOutputType.CMOT_FLOAT3))
+        u.CustomMaterialOutputType.CMOT_FLOAT1 if scalar else
+        u.CustomMaterialOutputType.CMOT_FLOAT4 if four else u.CustomMaterialOutputType.CMOT_FLOAT3))
     for name, source in inputs.items():
         assert edit.connect_material_expressions(source, '', custom, name)
     return custom
@@ -65,18 +66,43 @@ mask = node('TextureCoordinate', -1260, -470, coordinate_index=0)
 plan = node('TextureCoordinate', -1260, -245, coordinate_index=1)
 travel = node('ScalarParameter', -1260, -45, parameter_name='WashTravel', default_value=0.)
 tint = node('VertexColor', -1260, 136)
+current = node('ScalarParameter', -1260, 350, parameter_name='WashCurrent', default_value=0.)
+motion = node('TextureCoordinate', -1260, 542, coordinate_index=2)
+station = node('TextureCoordinate', -1260, 742, coordinate_index=3)
+forward = node('VertexTangentWS', -1260, 951)
+
+# The hull's tangent is its bow direction. Translate a ribbon section as
+# one piece, then raise only the lip. No frame counter or engine time is
+# involved. Every term repeats across the 256 m WashCurrent wrap.
+displace = expression(980, """
+float2 p = Station.xy;
+float3 turns = float3(dot(p,float2(.037,.041)),dot(p,float2(.096,-.083)),
+                      dot(p,float2(.173,.138))) + Flow*float3(1./32.,1./16.,1./8.);
+float3 swell = sin(6.2831853*frac(turns));
+float drift = Motion.x*dot(swell,float3(.59,.25,.16));
+float heave = Motion.y*abs(Shape.x)*dot(swell.zyx,float3(.09,.24,-.12));
+float2 across = Motion.x<0. ? Bow.xy : float2(-Bow.y,Bow.x);
+return 100.*float3(drift*across,heave);
+""", Station=station, Shape=mask, Motion=motion, Flow=current, Bow=forward)
+
 detail = expression(-665, """
 float2 p = Plan.xy;
-// The 256 m travel phase translates the coarse boil by 16 lattice
-// cells. Smaller eddies move faster and break up across its boundaries.
-float2 drift = p + float2(Travel*(2./3.),0.);
+// Larger boils drift in the slick while finer foam streams past them.
+// Each 256 m input cycle crosses 16, 66, 256 and 1024 cells respectively.
+float2 drift = p + float2((Travel+Flow)*(2./3.),0.);
 """ + noise('boil', 'drift*float2(.09375,.216)', 16) + """
-float2 r = p+float2(.75*Travel+boil*1.76,boil*2.9);
+float2 r = p+float2(.75*Travel+.75*Flow+boil*1.76,boil*2.9);
 """ + noise('eddy', 'r*float2(.34375,.49)', 66) +
     noise('spray', 'r*(4./3.)+float2(eddy,-eddy)', 256) +
     noise('air', 'r*(16./3.)', 1024) + """
-return float3(boil,eddy+.67*spray,spray+.55*air);
-""", Plan=plan, Travel=travel)
+// Two scales of curved surface waves run across the torn foam. Filter
+// the unwrapped coordinates to avoid distant glint and phase seams.
+float2 wave = p.x*float2(.16,.32)+Flow*float2(.125,.25)
+            + abs(p.y)*float2(.051,.113)+float2(.28*boil,.53*eddy);
+float2 support = 1.-smoothstep(.17,.63,fwidth(wave));
+float ripple = dot(support*sin(6.2831853*frac(wave)),float2(.66,.34));
+return float4(boil,eddy+.67*spray,spray+.55*air,ripple);
+""", four=True, Plan=plan, Travel=travel, Flow=current)
 
 opacity = expression(-220, """
 // UV0.y already falls off towards both margins. Keep the front of each
@@ -84,29 +110,37 @@ opacity = expression(-220, """
 // across the centre when the camera is a long way above the vessel.
 float ridge = saturate(abs(Shape.x));
 float bubbles = saturate(Shape.y);
-float fleck = .83*Patch.x+.77*Patch.y+.44*Patch.z;
+float fleck = .89*Patch.x+.76*Patch.y+.42*Patch.z+.31*Patch.w;
 float edge = smoothstep(.0,.65,ridge+.28*fleck)*saturate(5.*ridge);
 float plume = lerp(sqrt(bubbles),bubbles,.34);
-float body = saturate(.79+.31*fleck+.16*ridge);
-float front = Shape.x<0. ? .17*ridge*sqrt(bubbles) : 0.;
+float body = saturate(.72+.41*fleck+.19*ridge);
+float front = Shape.x<0. ? .28*ridge*sqrt(bubbles) : 0.;
 return saturate(edge*(plume*body+front));
 """, scalar=True, Shape=mask, Patch=detail)
 pigment = expression(50, """
 float ridge = saturate(abs(Shape.x));
 float froth = dot(Tint.rgb,float3(.22,.53,.25));
-float turbulence = .37*Patch.x+.41*Patch.y+.54*Patch.z;
-float lip = Shape.x<0. ? .16*ridge : 0.;
-float gas = saturate(.72*Shape.y+.33*froth+.10*ridge+lip+turbulence);
+float turbulence = .34*Patch.x+.39*Patch.y+.41*Patch.z+.18*Patch.w;
+float lip = Shape.x<0. ? .22*ridge : 0.;
+float gas = saturate(.69*Shape.y+.30*froth+.092*ridge+lip+turbulence);
 float3 bubbles = lerp(float3(.025,.095,.112),float3(.78,.89,.86),gas);
 return bubbles*(.64+.36*ridge);
 """, Tint=tint, Patch=detail, Shape=mask)
 normal = expression(348, """
-return normalize(float3(Patch.yz*.36,1.));
+return normalize(float3(.29*Patch.yz+float2(.19,.07)*Patch.w,1.));
 """, Patch=detail)
+roughness = expression(550, """
+// A breaking front is a rough, aerated surface. Its sensor response
+// comes from the same changing GBuffer roughness as its optical glints.
+float ridge = saturate(abs(Shape.x));
+float broken = saturate(.57*ridge+.48*Shape.y+.21*Patch.y+.14*Patch.w);
+return .535+.18*broken+(Shape.x<0. ? .054*ridge : 0.);
+""", scalar=True, Shape=mask, Patch=detail)
 for source, prop in ((opacity, u.MaterialProperty.MP_OPACITY_MASK),
                      (pigment, u.MaterialProperty.MP_BASE_COLOR),
                      (normal, u.MaterialProperty.MP_NORMAL),
-                     (node('Constant', -300, 550, r=.57), u.MaterialProperty.MP_ROUGHNESS),
+                     (roughness, u.MaterialProperty.MP_ROUGHNESS),
+                     (displace, u.MaterialProperty.MP_WORLD_POSITION_OFFSET),
                      (node('Constant', -300, 720, r=.17), u.MaterialProperty.MP_SPECULAR)):
     assert edit.connect_material_property(source, '', prop)
 assert assets.save_loaded_asset(material, only_if_is_dirty=False)

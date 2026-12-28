@@ -44,6 +44,8 @@ void ACoralHUD::DrawBrief()
         FieldReview=FFieldReview{};
         Page=Screen::Airfields;
     }
+    if(Button(Cells.Online?TEXT("Red & White    /    Connected"):TEXT("Red & White    /    Agent settings"),X,Y+631,488,41,Cells.Online?2:0,16))
+        OpenCells();
     Label(TEXT("FICTIONAL EXERCISE     /     ALL TIMES UTC"),X,H-58,14,Fog,2);
     Label(TEXT("D1     0000Z"),W-X,H-58,14,Teal,2,2);
     for(int I=0;I<3;++I)
@@ -127,7 +129,7 @@ void ACoralHUD::Timeline()
         ResumeRate=I; if(Rate) Rate=I;
     }
     if(Button(TEXT("Next event   N"),440,Y+26,152,39,0))
-    { Rewinding=false; Advance(Game.nextEvent()); if(!Rate && Page!=Screen::End) Rate=ResumeRate; }
+    { Rewinding=false; NextWatchEvent(); if(!Rate && Page!=Screen::End) Rate=ResumeRate; }
     Fill(606,Y+28,1,35,Rule);
     if(Game.now<Game.highWater) {
         if(Button(TEXT("Return to live    ")+Clock(Game.highWater),623,Y+26,308,39,1))
@@ -243,7 +245,7 @@ void ACoralHUD::DrawMenu()
     if(Button(TEXT("Save and quit"),X+258,Y+256,248,55)) { SaveGame(); UKismetSystemLibrary::QuitGame(this,PlayerOwner,EQuitPreference::Quit,false); }
     if(Button(TEXT("Save game   F5     /     Load game   F9"),X,Y+322,506,46)) OpenShelf();
     RadioOptions(X,Y+378);
-    Label(TEXT("Space    Pause or play      N    Next event"),X,Y+460,16,Fog,2);
-    Label(TEXT("1 PIRs   2 Collect   3 Imagery   4 Report   5 Log"),X,Y+484,16,Fog,2);
-    Label(TEXT("6 Threat       Esc Back or game menu"),X,Y+514,16,Fog,2);
+    const FString Status=Cells.Online?(Cells.AtLimit()?TEXT("Limit reached"):TEXT("Connected")):TEXT("Local");
+    if(Button(TEXT("Red & White    /    ")+Status+TEXT("    /    Settings"),X,Y+464,506,42,Cells.Online?2:0,16)) OpenCells();
+    Label(TEXT("Space    Pause or play     N    Next event     Esc    Back"),X,Y+519,14,Fog,2);
 }

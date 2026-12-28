@@ -52,7 +52,7 @@ uniforms = {name:node('ScalarParameter', -1550-i//10*300, 410+(i%10)*175,
                 'Jam':0, 'Dazzle':0, 'SunAngle':45, 'Elevation':90, 'Azimuth':0,
                 'Orbital':0, 'AimEast':0, 'AimSouth':0, 'FrameRange':2000, 'SiteIndex':-1,
                 'DeckX':0, 'DeckZ':0, 'Threshold':2, 'GradientX':0, 'GradientZ':0,
-                'ThermalPuffs':0,
+                'ThermalPuffs':0, 'ClosePatrol':0,
             }.items())}
 screen = node('ScreenPosition', -1540, -230)
 size = node('ViewSize', -1540, 0)
@@ -76,7 +76,8 @@ for label, token, y in [('Albedo', 'PPIBASECOLOR', 1170),
                         ('Matte', 'PPIROUGHNESS', 1480),
                         ('Sheet', 'PPIMETALLIC', 1780),
                         ('EyeRange', 'PPISCENEDEPTH', 2040),
-                        ('PuffLayer', 'PPIPOSTPROCESSINPUT1', 2300)]:
+                        ('PuffLayer', 'PPIPOSTPROCESSINPUT1', 2300),
+                        ('PatrolRange', 'PPICUSTOMDEPTH', 2560)]:
     source = next(getattr(u.SceneTextureId, k) for k in dir(u.SceneTextureId)
                   if k.replace('_','') == token)
     taps[label] = node('SceneTexture', -800, y, scene_texture_id=source)
@@ -249,6 +250,16 @@ if (Threshold<1.) {
     shade = smoothstep(.005,.088,edge+.4*(offsetShade-d0))*deckVisible;
     cover *= deckVisible;
     bank *= deckVisible;
+}
+// The close formation is between the live turret and the distant deck.
+// Only its opaque front faces write custom depth. Compare with the
+// visible surface as well so a nearer occluder never opens a cloud hole.
+// The shutter and every archived view leave ClosePatrol disabled.
+if (ClosePatrol>.5 && PatrolRange.r>0. && PatrolRange.r<1.e5 &&
+    abs(PatrolRange.r-EyeRange.r)<max(1.,EyeRange.r*.00015)) {
+    cover=0.;
+    bank=0.;
+    shade=0.;
 }
 float sun = smoothstep(-6.,13.,SunAngle);
 float thin = .029+.24*pow(saturate(1.-sin(el)),1.5);

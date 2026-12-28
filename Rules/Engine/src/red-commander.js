@@ -209,7 +209,7 @@ export function candidates(doctrine, snap) {
       // a patrol investigate it before imposing any restrictions.
       if (!o.source || (own[s] && o.source==='radar')) add('AIRBORNE_DENIAL', s, o.obs_id, .9 * w, `ISR aircraft have worked sector ${s}; close the airspace over it`);
       add('FIGHTER_CAP', s, o.obs_id, .75 * w, `his aircraft return to sector ${s}; have a patrol waiting`);
-      if (own[s] && (!o.source || o.source==='radar') && (det[s] || 0) >= 2) add('SAM_REDEPLOY', s, o.obs_id, .95 * w, `repeated ISR flights over sector ${s}; bring a second battery forward`);
+      if (own[s] && (!o.source || o.source==='radar') && ((det[s] || 0) >= 2 || (snap.command && o.repeated))) add('SAM_REDEPLOY', s, o.obs_id, .95 * w, `repeated ISR flights over sector ${s}; bring a second battery forward`);
       // Camouflage defeats a camera whatever carries it. An aircraft that carries only a radar is not photographing
       // anything, and nets do nothing against it; one that carries both loses its camera's reading and keeps what
       // a radar can tell. (An observation that does not say what the aircraft carries is read as a camera.)
@@ -224,6 +224,10 @@ export function candidates(doctrine, snap) {
         why + '. Send a patrol ship to the sector');
     } else if (o.kind === 'own_activity') {
       const s = o.sector;
+      if (snap.command && o.active) {
+        add('DECEPTION',s,o.obs_id,.83*wt(s),'screen sensitive activity in sector '+s);
+        if (own[s]) add('FIGHTER_CAP',s,o.obs_id,.6*wt(s),'maintain an air patrol over sector '+s);
+      }
       if (!own[s]) {
         const live = (o.active === false ? .45 : 1) * (main.has(s) ? 1 : .85);
         add('SURFACE_PICKET', s, o.obs_id, .8 * live, `the activity in sector ${s} has no air defence of its own; station a destroyer there`);
@@ -257,7 +261,7 @@ export function candidates(doctrine, snap) {
 // force or in preparation. A line of effort that has a measure running has had its turn, so the line
 // without one comes first. He does not order the measure he already has running against a target, nor a
 // second measure for a target while the first is still being prepared.
-export function decide(doctrine, snap) {
+export function decide(doctrine, snap, select) {
   const order = (a, b) => b.score - a.score || (a.type < b.type ? -1 : a.type > b.type ? 1 : 0) ||
     (String(a.target) < String(b.target) ? -1 : String(a.target) > String(b.target) ? 1 : 0);
   const running = timed(snap) ? snap.observations.filter(o => o.kind === 'own_measure') : [];
@@ -278,7 +282,22 @@ export function decide(doctrine, snap) {
   const fits = c => (kinds[c.type] || 0) < (LIMIT[c.type] ?? 2);
   const tops = Object.keys(doctrine.lines).filter(line => !served.has(line))
     .map(line => cands.find(c => LINE_OF[c.type] === line && (!timed(snap) || fits(c)))).filter(Boolean);
-  for (const c of tops.sort(order)) if (room()) take(c);
+  tops.sort(order);
+  // A live watch has a single-order budget. Its optional selector receives
+  // only moves that pass the same capacity, cooldown and target checks.
+  // Keep the first supporting observation for each distinct move.
+  if (select && timed(snap) && snap.budget === 1 && room()) {
+    const seen = new Set(), legal = [];
+    for (const c of [...tops, ...cands]) {
+      const key = c.type + '/' + c.target;
+      if (!fits(c) || seen.has(key)) continue;
+      seen.add(key);
+      legal.push(c);
+    }
+    const preferred = legal.length && select(legal);
+    if (preferred && legal.includes(preferred) && take(preferred)) return picked;
+  }
+  for (const c of tops) if (room()) take(c);
   for (const c of cands) { if (!room()) break; take(c); }
   return picked;
 }

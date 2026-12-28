@@ -146,7 +146,7 @@ void ACoralHUD::ChartTools(float X,float Y,float Width)
     };
     const FString Weather=Chart.Data["pattern"].str().ToUpper();
     Disc(Edge+3,97,2.3f,Aqua);
-    MapText(Span(Game.now)+TEXT(" ELAPSED  ·  ")+Span(wf::Day-Game.now)+TEXT(" TO THE DECISION  ·  ")+Weather,Edge+14,90,10.5f,1.75f,Ink(0xb5f5fd),1);
+    MapText(Span(Game.now)+TEXT(" ELAPSED  ·  ")+Weather,Edge+14,90,10.5f,1.75f,Ink(0xb5f5fd),1);
     Label(TEXT("South China Sea"),Edge-1,108,36,Paper,0);
     const TCHAR* Titles[]={TEXT("TASK AIRCRAFT"),TEXT("SENSORS"),TEXT("HANGAR"),TEXT("OPFOR SITES"),TEXT("LAYERS"),TEXT(""),TEXT("")};
     const float Sizes[]={136,104,101,126,92,40,40};

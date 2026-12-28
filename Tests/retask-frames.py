@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 import numpy as np
 from PIL import Image
+from feed_pixels import check_ready, shutter_box, warning_box, warning_clock, warning_red
 
 if not __debug__:
     raise SystemExit('Assertions must be enabled')
@@ -25,22 +26,15 @@ def region(n,rect):
     with Image.open(run/f'QA-{n:02}.png') as im:
         assert im.size==size
         return np.array(im.crop(tuple(round(x*size[0]/1600) for x in rect)).convert('RGB'),np.int16)
+timers=[]
 for n in (1,2):
-    right=region(n,(812,505,1050,538))
-    assert (right[:,:,1]-right[:,:,0]>35).mean()>.7
-    left=region(n,(545,505,780,538))
-    assert left.mean()<120 and (left[:,:,1]>150).sum()>55
+    timers.append(warning_clock(region(n,warning_box(True)),True))
     # The unresolved warning must leave a visible exposure control
     # wherever the shutter still accepts the player's mouse click.
-    shutter=region(n,(1328,832,1576,882))
-    s=size[0]/1600
-    y,x=np.indices(shutter.shape[:2])
-    d=np.hypot((x+.5)/s-29,(y+.5)/s-25)
-    assert (shutter[d<10,1]>170).mean()>.95,(n,'missing shutter disc')
-    assert (shutter[(d>21)&(d<23),1]<110).mean()>.9,(n,'missing shutter well')
-    title=region(n,(1389,836,1528,856))
-    key=region(n,(1535,844,1562,870))
-    assert (title[:,:,1]>150).sum()>90*s*s and (key[:,:,1]>140).sum()>6*s*s,(n,'shutter label or key')
+    check_ready(region(n,shutter_box()))
+assert (timers[0]!=timers[1]).sum()>100*(size[0]/1600)**2, 'countdown did not advance'
+for n in (4,5,6):
+    assert not warning_red(region(n,(1467,753,1555,784))).any(), 'Retask retained a loss countdown'
 panel=(1120,94,1560,756)
 assert abs(region(3,panel)-region(4,panel)).mean()>3
-print('Verified both buttons, withdrawal panel, one recall and a surviving aircraft after reload.')
+print('Verified the red countdown, both buttons, withdrawal panel, one recall and a surviving aircraft after reload.')

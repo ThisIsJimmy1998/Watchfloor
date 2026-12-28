@@ -59,7 +59,7 @@ switch(N)
 {
     case 1: Settle=31; break;
     case 2: if(!Press(EKeys::C,1)) return; Settle=5; break;
-    case 3: if(!Press(Mouse,1,W-90,35)) return; break;
+    case 3: if(!Press(Mouse,1,W-195,H-64)) return; break;
     case 4: if(!Press(EKeys::Enter,1)) return; break;
     case 5: if(!Press(EKeys::Equals,1)) return; break;
     case 6: if(!Press(EKeys::Right,1) || !Press(EKeys::Down,5)) return; Settle=12; break;

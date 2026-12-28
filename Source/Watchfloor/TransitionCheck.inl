@@ -50,7 +50,7 @@ void ACoralHUD::RunTransitionCheck()
             OpenSensor(Asset); break;
         case 29: Advance(14669.509); break;
         case 30: Advance(14684.259); break;
-        case 31: MX=W-178; MY=H-42; Click=true; break; // actual Pass in button
+        case 31: MX=W-156; MY=H-132; Click=true; break; // actual Pass in button
         case 32: Advance(14785.); break;
         case 33: Advance(15001.); Pir=Game.target("PIR-1"); OpenSensor(Asset); break;
         case 34: Advance(15104.132); break;
@@ -62,7 +62,7 @@ void ACoralHUD::RunTransitionCheck()
             if(!Require(Game.task(Asset,Pir),TEXT("order MQ9-3"))) return;
             Advance(15210); OpenSensor(Asset); break;
         case 39: Advance(15255); break;
-        case 40: MX=W*.5f-136.f; MY=H*.5f+70.f; Click=true; break; // Proceed
+        case 40: MX=W*.5f-167.f; MY=H-173.f; Click=true; break; // Proceed
         case 41: Advance(15479); break;
         case 42: Advance(15480); SaveGame(); break;
         case 43:

@@ -130,3 +130,22 @@ void ACoralHUD::Ring(float X,float Y,float Radius,FLinearColor Color,float Thick
         for(int J=0;J<4;J++) PreviousEdge[J]=Edge[J];
     }
 }
+
+// The glass falls away into the picture. Keep single-pass gradients at
+// native resolution, without a stack of translucent full-width strips.
+void ACoralHUD::FeedShade()
+{
+    WatchInk::FBrush Fade(Canvas,DeskInk::Ink(0x020e19));
+    const float X=W*S;
+    for(bool Bottom:{false,true}) {
+        const float Y=Bottom?H*S:0, Rise=(Bottom?-242.f:185.f)*S;
+        int32 Left=0,Right=0;
+        for(int I=0;I<=8;++I) {
+            const float U=I/8.f;
+            const float Opacity=(Bottom?.94f:.82f)*(1.f-FMath::SmoothStep(0.f,1.f,U));
+            const int32 A=Fade.Point({0,Y+Rise*U},Opacity),B=Fade.Point({X,Y+Rise*U},Opacity);
+            if(I) Fade.Strip(Left,Right,A,B);
+            Left=A; Right=B;
+        }
+    }
+}

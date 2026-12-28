@@ -1,4 +1,4 @@
-"""Offline checks for the nine Unreal survey maps, vegetation and Guam cliffs.
+"""Offline checks for Unreal survey maps, extended Hainan land, vegetation and Guam cliffs.
 
 Run python Tests/survey.py with NumPy and Pillow. If the source rasters in
 Saved/Survey exist, also install the projection dependencies of Tools/Geography/survey.py.
@@ -63,13 +63,29 @@ def manifest():
             assert x <= left and y <= top, name
             assert left + (nx-1)*step <= x + width and top + (ny-1)*step <= y + height, name
         yield name, stem, frame
+    text = (SOURCE / "World/SurveyMaps.h").read_text()
+    land = re.findall(r'\{TEXT\("([^"]+-land)"\),\s*TEXT\("([^"]+)"\),\s*([0-9, -]+)\}', text)
+    assert [row[0] for row in land] == ["yulin-land", "yulin-west-land"]
+    for name, asset, dimensions in land:
+        stem = "T_" + name.title().replace("-", "")
+        assert asset == f"/Game/Art/Survey/{stem}.{stem}", asset
+        frame = tuple(map(int, dimensions.split(",")))
+        assert frame == (-13056, -15360, 24576, 24576, 4096, 4096)
+        yield name, stem, frame
 
 
 def projection(name, frame):
     import survey
-    assert survey.AREAS[name] == frame, f"Stale C++ frame for {name}"
     x, y, w, h, nx, ny = frame
-    u, v = survey.axes(name)
+    if name.endswith("-land"):
+        name = name.removesuffix("-land")
+        x0, y0, width, height = survey.AREAS[name][:4]
+        assert x < x0 and y < y0 and x+w > x0+width and y+h > y0+height
+        u = x+(np.arange(nx)+.5)*(w/nx)
+        v = y+(np.arange(ny)+.5)*(h/ny)
+    else:
+        assert survey.AREAS[name] == frame, f"Stale C++ frame for {name}"
+        u, v = survey.axes(name)
     np.testing.assert_allclose(u[[0, -1]], [x+w/(2*nx), x+w-w/(2*nx)])
     np.testing.assert_allclose(v[[0, -1]], [y+h/(2*ny), y+h-h/(2*ny)])
     if name in terrain.FIELDS:
@@ -123,7 +139,7 @@ def maps():
                 assert image.mode == "RGB", name
             image.load()
     assert not missing, f"Missing Unreal survey assets: {missing}"
-    print(f"Verified nine scene textures and {sources} local raster sources.")
+    print(f"Verified nine base textures, two extended land textures and {sources} local raster sources.")
 
 
 def compare_dem(path, z, x, y, i, j, dz):
@@ -196,8 +212,9 @@ def cliffs(dem):
 
 
 def inland_water():
-    # Count the triangles that survive shoreline clipping in InlandWater.inl.
-    # Within a triangle, one wet corner yields a triangle, two yield a quad.
+    # Retain the original WorldCover mask as a registration control. Its
+    # binary, unfiltered extent does not describe the rendered shoreline.
+    # Tests/validate_inland.py exercises the current mesh and road clearance.
     x = terrain.axis(terrain.NEAR_X) + terrain.CENTRE
     y = terrain.axis(terrain.NEAR_Y)
     data = (ART / 'Relief/Basa.wft').read_bytes()
@@ -213,7 +230,7 @@ def inland_water():
     counts = np.array([0,1,2,1])
     triangles = counts[diagonal + wet[:-1,1:]] + counts[diagonal + wet[1:,:-1]]
     total = int(triangles[mask].sum())
-    print(f'Basa inland water covers {total:,} clipped triangles.')
+    print(f'Basa raw WorldCover water mask spans {total:,} clipped triangles before filtering.')
     assert total == 5487
     assert wet[:, (x>=4500) & (x<5000)].sum() == 460
 

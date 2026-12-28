@@ -32,7 +32,7 @@ function sample(asset,pir,t,pan={x:0,z:0}){
   const cam=row.camera,est=row.pirs.find(p=>p.id===cam.pir)?.estimate;
   assert.ok(cam.ok && cam.moving && est?.datum);
   sources.add(est.datum.kind);
-  const plan=cam.orbital || ['SAR','ISAR'].includes(cam.mode);
+  const plan=cam.orbital;
   const span=cam.field,range=Math.max(550,Math.min(15000,span*(plan?2.2:1.14)));
   const pitch=plan?-89.99:-Math.max(2,Math.min(89.9,cam.elevation));
   const yaw=plan?0:cam.azimuth+180;

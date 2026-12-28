@@ -40,7 +40,7 @@ bool ACoralHUD::DrawSensorPanel(const wf::Camera& C)
         SensorInfo=!SensorInfo;
     if(C.canCapture && Button(TEXT("Frame   B"),127,169,89,34,SiteGuide?2:0,15))
         SiteGuide=!SiteGuide;
-    if(HasMovingCue(C) && Button(TEXT("Estimate   U"),222,129,135,34,MovingCue?2:0,15))
+    if(HasMovingCue(C) && Button(TEXT("Estimate   U"),222,169,135,34,MovingCue?2:0,15))
         MovingCue=!MovingCue;
     if(SensorInfo) DrawSensorDetail(C);
     return SmallFrame;
@@ -81,22 +81,21 @@ bool ACoralHUD::DrawSiteGuide(const wf::Camera& C)
             TEXT("Exposure collects the whole ")+WatchLens::Distance(Site)+TEXT(" frame");
         const float Span=FMath::Min(344.f,TextWidth(Caption,14,5)+20.f);
         const bool Above=Box && W*.5f-HalfW>=380 && H*.5f-HalfH>=236;
-        const float Left=Above?W*.5f-(Tiny?Span*.5f:HalfW):223.f;
+        const float Left=Above?W*.5f-(Tiny?Span*.5f:HalfW):(HasMovingCue(C)?363.f:223.f);
         const float Top=Above?H*.5f-HalfH-32.f:172.f;
         Plate(Left,Top,Span,28,4,Ink(0x061522,.89f));
         Label(Caption,Left+10,Top+5,14,Paper,5,0,Span-20);
         return Tiny;
     }
-    const bool Plan=Orbital || C.mode==wf::Mode::SAR || C.mode==wf::Mode::ISAR;
     // The original scale is valid for the plan products only. Keep it
     // above the loss timer and to the right of any watch notification.
     const float Width=FMath::Max(322.f,.18f*W+110.f);
-    const float X=W-34-Width,Y=H-(Plan?234.f:206.f);
-    Plate(X,Y,Width,Plan?68:40,6,Ink(0x06111b,.92f));
+    const float X=W-34-Width,Y=H-(Orbital?234.f:206.f);
+    Plate(X,Y,Width,Orbital?68:40,6,Ink(0x06111b,.92f));
     Fill(X+1,Y+10,3,20,Gold);
     Label(TEXT("Site frame   ")+WatchLens::Distance(Site),X+16,Y+10,15,Gold,1,0,151);
     Label(TEXT("View  ")+WatchLens::Distance(C.span),W-49,Y+10,15,Paper,2,2,132);
-    if(Plan)
+    if(Orbital)
     {
         int Scale=1;
         for(int Metres:{1,2,5,10,20,50,100,200,500,1000,2000,5000,10000})
@@ -121,10 +120,9 @@ void ACoralHUD::DrawSensorDetail(const wf::Camera& C)
     const bool Radar=C.mode==wf::Mode::SAR || C.mode==wf::Mode::ISAR;
     const bool Nav=C.freeLook || C.field>=0;
     const bool PreviewLoss=!Nav && D["previewGsd"].n()>C.gsd;
-    const bool Track=Radar && D["radarTrack"].has();
     const bool Delay=C.canCapture && (D["commercial"].b() || D["latency"].n()>0);
     const bool Warning=C.canCapture && (D["dark"].b() || D["jam"].n()>0 || D["dazzle"].n()>0);
-    const int Rows=Nav?6:6+int(!Radar)+int(PreviewLoss)+int(Track)+int(Delay)+int(Warning);
+    const int Rows=Nav?6:6+int(!Radar)+int(PreviewLoss)+int(Delay)+int(Warning);
     const int Gaps=Nav?1:2+int(Delay || Warning);
     const float Height=56+Rows*26+Gaps*14;
     SensorBottom=210+Height;
@@ -171,7 +169,6 @@ void ACoralHUD::DrawSensorDetail(const wf::Camera& C)
         FMath::Abs(Lon),Lon<0?TEXT("W"):TEXT("E")));
     Row(TEXT("Elevation / az."),Angle(D["elevation"].n())+TEXT("  /  ")+Bearing(C.azimuth));
     Row(TEXT("Slant range"),FString::Printf(TEXT("%.1f km"),D["slantKm"].n()));
-    if(Track) Row(TEXT("Radar track"),Bearing(D["radarTrack"].n()));
     Divide();
     if(Radar) Row(TEXT("Cloud"),TEXT("Not a factor"),Fog);
     else

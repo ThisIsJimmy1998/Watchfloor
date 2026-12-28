@@ -40,7 +40,7 @@ if(N==1 || N==5)
 }
 const auto Mouse=EKeys::LeftMouseButton;
 const float Left=(W-FMath::Min(W-64,1690.f))*.5f;
-if((N==2 || N==6) && !Press(Mouse,1,W-90,35)) return;
+if((N==2 || N==6) && !Press(Mouse,1,W-195,H-64)) return;
 if(N==3 && !Press(Mouse,1,Left+334,116)) return;
 if(N==9 && !Press(EKeys::Escape,1)) return;
 if(PreviewFrame==5)

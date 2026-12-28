@@ -35,15 +35,53 @@ function ask(op,data) {
   return reply;
 }
 const action=(action,...args)=>ask('action',{action,args}).result;
-for(const key of ['blue-traffic','blue-bases','blue-flight','red-sky','red-patrols','intercept','world-frame']) {
+for(const key of ['blue-traffic','blue-bases','blue-flight','intercept','world-frame']) {
   const path='src/'+key+'.js';
   assert.equal(file('Rules/Engine/'+path),legacy(path),path);
 }
 const aiming=file('Rules/Engine/src/sensor-aim.js');
-assert.ok(legacy('src/sensor-aim.js').includes(aiming.slice(aiming.indexOf('export function sightOf('),
-  aiming.indexOf('// The frame an exposure records'))));
+// The legacy sight used a separate zoom stop for each band and stored a
+// radar display rotation. Compare the traffic and pointing paths around
+// those changes. airborne-view.test.mjs checks the shared magnifier.
+const originalAim=legacy('src/sensor-aim.js');
+for(const [start,end] of [
+  ['export function sightOf(', '  const self = aim.cue'],
+  ['  const extent = Math.max(aim.cue', '    view: {...look, at, orbital, extent'],
+  ['      flare: chosen && look.dazzle', '  const lens = lensOf(turretOf'],
+  ['  if (gaze.locked)', '// The frame an exposure records'],
+]){
+  const section=text=>{
+    const i=text.indexOf(start), j=text.indexOf(end,i);
+    assert.ok(i>=0 && j>i,start);
+    return text.slice(i,j+end.length);
+  };
+  assert.equal(section(aiming),section(originalAim),start);
+}
 const world=JSON.parse(flags.has('--generated')?file('Saved/QA/Standard42.json'):legacy('tests/fixtures/world-42.json'));
 const game=openGame(world,null);
+// Exercise the original flight paths and patrol logic against the new
+// implementation when the commander has not redirected these units.
+const geo=new URL('Rules/Engine/src/geo.js',base).href;
+const moduleURL=s=>'data:text/javascript;base64,'+Buffer.from(s).toString('base64');
+const skyURL=moduleURL(legacy('src/red-sky.js').replace('./geo.js',geo));
+const reference=await import(moduleURL(legacy('src/red-patrols.js')
+  .replace('./geo.js',geo).replace('./red-sky.js',skyURL)));
+const patrol=await import('../Rules/Engine/src/red-patrols.js');
+const fleets=[reference.patrolsFor(world),patrol.patrolsFor(world)];
+for(let t=0;t<world.duration;t+=1800) {
+  const sector=Object.keys(world.sectors)[(t/1800)%Object.keys(world.sectors).length];
+  const picture=[{sector,confidence:(t/1800%5)/4,reports:['test']}];
+  assert.deepEqual(patrol.reviewPatrols(fleets[1],t,picture),reference.reviewPatrols(fleets[0],t,picture));
+  assert.deepEqual(fleets[1],fleets[0]);
+  const eye=world.sectors[sector];
+  assert.deepEqual(nearbyRed(game.sim,{free:eye,at:eye},t),reference.nearbyRed(game.sim,{free:eye,at:eye},t));
+}
+const oldAir=await import(skyURL),newAir=await import('../Rules/Engine/src/red-sky.js');
+for(const f of [...game.sim.redWatch.flights,...game.sim.redWatch.fighters])
+  for(let t=f.start;t<=f.end;t+=30) {
+    assert.deepEqual(newAir.scoutPosition(f,t),oldAir.scoutPosition(f,t));
+    assert.deepEqual(newAir.scoutAt(f,t),oldAir.scoutAt(f,t));
+  }
 const near=(a,b,epsilon=1e-6)=>assert.ok(Math.abs(a-b)<epsilon, a+' vs '+b);
 const rad=Math.PI/180;
 const size={width:1600,height:900};
@@ -88,7 +126,9 @@ assert.equal(phases.size,8);
 assert.ok(taxi>1000);
 console.log('Matched '+checked+' visitor poses and checked '+taxi+' taxi movements.');
 
-// Real holding-pad eyes in the native launch camera are at (35, -68, 1.35).
+// Independent hold poses (along, right and yaw) from the three taxi links.
+const holds={BASA:[36.42,-100,89.0946606], BAUTISTA:[-17.81,-109,89.44086617],
+  ANDERSEN:[112,130.31,-47.6493807]};
 // Check aircraft within manual tilt range at both fields. Local runway axes
 // in the native visitor layer are along/right. Flyby axes are right/aft.
 ask('open',{world});
@@ -110,17 +150,19 @@ for(const [asset,type] of [['MQ9-1','HALE'],['MQ9-3','MALE']]) {
   near(air.heading,ref.heading-field.bearing);
   near(air.bank,ref.bank);
   for(const a of [c.visitors[0],{x:-air.z,y:air.x,agl:air.height}]) {
-    const pitch=Math.atan2(a.agl-1.35,Math.hypot(a.x-35,a.y+68))/rad;
+    const [x,y]=holds[field.id];
+    const pitch=Math.atan2(a.agl-1.35,Math.hypot(a.x-x,a.y-y))/rad;
     assert.ok(pitch>=-89 && pitch<=36);
   }
 }
 assert.deepEqual(ask('save').save,start);
 console.log('Visitors, MALE and HALE are within the native ground controls’ tilt range.');
 {
-  for(const [asset,t,type] of [['MQ9-1',12108,'KC130'],['MQ9-3',14400,'F35']]) {
+  for(const [asset,t,type] of [['MQ9-1',12108,'KC130'],['MQ9-3',14400,'F35'],['RQ180-1',260,'F16']]) {
     const c=ask('read',{asset,t}).camera;
     const row=c.visitors.find(a=>a.type===type);
-    near(c.trafficFollow.pan,Math.atan2(row.y+68,row.x-35)/rad-90);
+    const [x,y,yaw]=holds[world.assets.find(a=>a.id===asset).home.id];
+    near(c.trafficFollow.pan,(Math.atan2(row.y-y,row.x-x)/rad-yaw+540)%360-180);
     assert.ok(c.trafficFollow.fov>=4 && c.trafficFollow.fov<=42);
     const later=ask('lens',{asset,t:t+7.5}).camera;
     assert.notDeepEqual(later.visitors,c.visitors);
@@ -128,7 +170,7 @@ console.log('Visitors, MALE and HALE are within the native ground controls’ ti
   }
   assert.equal(ask('lens',{asset:'MQ9-1',t:14400}).camera.trafficFollow,undefined);
   assert.deepEqual(ask('save').save,start);
-  console.log('Tracked a taxiing F35 and a KC130 on the runway. Ignored the distant F16.');
+  console.log('Tracked KC130, F35 and F16 at all three holds. Ignored the distant F16.');
 }
 
 // A legal order, flight and player-initiated warning. Sampling a view or

@@ -1,4 +1,5 @@
 #include "CoralHUD.h"
+#include "SensorSteering.h"
 #include "Palette.h"
 #include "World/ReviewCameras.h"
 #include "UnrealClient.h"
@@ -98,6 +99,7 @@ void ACoralHUD::BeginPlay()
     }
     else IFileManager::Get().MakeDirectory(*Store,true);
     CanLoad=FPaths::FileExists(Store/TEXT("Current.txt"));
+    Cells.QA=PlanningQA && !MissionQA && !FeedOrdersQA && FParse::Param(FCommandLine::Get(),TEXT("WatchCellQA"));
     BeginRadio();
     ShutterReceiver=UGameViewportClient::OnViewportRendered().AddUObject(this,&ACoralHUD::PresentExposure);
     // Global screenshot requests can arrive during a held preview. They
@@ -111,6 +113,9 @@ void ACoralHUD::BeginPlay()
 void ACoralHUD::EndPlay(const EEndPlayReason::Type Why)
 {
     if(Library.Job.IsValid()) Library.Job.Wait();
+    BriefVoice(-1,0,false);
+    CloseCellField(false);
+    DisconnectCells();
     EndRadio();
     StopFieldSound();
     if(auto* Component=ClickOutput.Get()) Component->Stop();
@@ -215,26 +220,39 @@ void ACoralHUD::Advance(double To)
 {
     // Escape and page keys can close the feed inside the same input
     // tick that advances the clock through a patrol encounter.
-    if(Page!=Screen::Feed) Game.observing=false;
+    if(Page!=Screen::Feed) { Game.observing=false; FeedDrag={}; GimbalHeld=0; }
+    const double Limit=CellBoundary();
+    if(Limit>=Game.now && Limit<To) {
+        if(!Cells.Manual) Cells.Destination=FMath::Min(To,wf::Day);
+        To=Limit;
+    }
     Game.advance(FMath::Max(0.,To-Game.now));
+    if(Limit==To && Limit>=0 && Game.now!=To && FMath::Abs(Game.now-To)<1.e-8) {
+        Game.now=Game.highWater=To;
+        Game.refresh();
+    }
     if(Game.now>=wf::Day && Page!=Screen::End) { if(Page==Screen::Exhibit) CloseExhibit(); Page=Screen::End; Rate=0; SaveGame(); }
+}
+bool ACoralHUD::AwaitingIntercept() const
+{
+    const auto Call=Game.state["intercept"];
+    return Page==Screen::Feed && Call.object() && !Call["choice"].has() &&
+       Asset>=0 && Asset<int(Game.assets.size()) && Call["asset"].s()==Game.assets[Asset].uid &&
+       Game.now>=Game.highWater && Game.now>=Call["t"].n() && Game.now<Call["lossAt"].n() &&
+       Game.assets[Asset].phase!=wf::Phase::Lost;
 }
 bool ACoralHUD::HandleNextEventKey()
 {
     if(!PlayerOwner->WasInputKeyJustPressed(EKeys::N)) return false;
     // The warning takes the place of Next event. Its keyboard equivalent
     // must not jump past the response window, even from a paused feed.
-    const auto Call=Game.state["intercept"];
-    if(Page==Screen::Feed && Call.object() && !Call["choice"].has() &&
-       Asset>=0 && Asset<int(Game.assets.size()) && Call["asset"].s()==Game.assets[Asset].uid &&
-       Game.now>=Game.highWater && Game.now>=Call["t"].n() && Game.now<Call["lossAt"].n() &&
-       Game.assets[Asset].phase!=wf::Phase::Lost)
+    if(AwaitingIntercept())
     {
         Say(TEXT("Respond to the warning before skipping ahead."));
         return false; // Let normal playback and the shutter continue.
     }
     Rewinding=false;
-    Advance(Game.nextEvent());
+    NextWatchEvent();
     if(!Rate && Page!=Screen::End) Rate=ResumeRate;
     return true;
 }
@@ -262,6 +280,8 @@ void ACoralHUD::TickInput(float Delta)
     // No timeline, map gestures, menu or watch hotkeys behind a transmission.
     if(Mission.Active) return;
     if(Page==Screen::Airfields) return;
+    if(Page==Screen::End && Out.Expanded && Key(EKeys::Escape))
+    { Out.Expanded=false; Click=false; return; }
     if(Page==Screen::Hangar) { if(Key(EKeys::Escape)) CloseHangar(); return; }
     if(Page==Screen::Exhibit && Key(EKeys::Escape)) { CloseExhibit(); return; }
     if(Page==Screen::Menu && WatchSummary.object())
@@ -343,7 +363,7 @@ void ACoralHUD::TickInput(float Delta)
         if(Key(EKeys::V)) ChangeSight(false);
         if(Key(EKeys::R)) ChangeSight(true);
         if(Key(EKeys::M) && Asset>=0 && Asset<int(Game.assets.size()) && Game.assets[Asset].modes.size()>1)
-        { Game.cycleMode(Asset); Notify(); }
+            SelectFeedMode();
         if(Key(EKeys::L)) ToggleTracking();
         if(Key(EKeys::T)) ToggleTraffic();
         auto Held=[this](FKey K) { return int(PlayerOwner->IsInputKeyDown(K)); };
@@ -371,13 +391,22 @@ void ACoralHUD::TickInput(float Delta)
         else if(!Modified && !Fine && (DX||DY)) {
             FollowingTraffic=false;
             Locked=false;
-            if(PictureNow.site>=0) { Pan+=DX*Delta*.53f*LookFOV; Tilt+=DY*Delta*.53f*LookFOV; }
+            if(Ground || PictureNow.freeLook) { Pan+=DX*Delta*.53f*LookFOV; Tilt+=DY*Delta*.53f*LookFOV; }
             else { Pan+=DX*Delta*32/Zoom; const float Pitch=PictureNow.pitch; Tilt=FMath::Clamp(Tilt+DY*Delta*26/Zoom,-89.f-Pitch,36.f-Pitch); }
         }
         const int Wheel=Key(EKeys::MouseScrollUp)-Key(EKeys::MouseScrollDown);
-        if(Wheel || Held(EKeys::Equals) || Held(EKeys::Hyphen)) FollowingTraffic=false;
-        Zoom=FMath::Clamp(Zoom*FMath::Pow(1.25f,float(Wheel))*(1+Delta*(Held(EKeys::Equals)-Held(EKeys::Hyphen))),PictureNow.site>=0?.025f:.75f,PictureNow.site>=0?128.f:16.f);
-        if(Key(EKeys::C)) {
+        const int LensKey=Held(EKeys::Equals)-Held(EKeys::Hyphen);
+        if(Wheel || LensKey) {
+            FollowingTraffic=false;
+            const float Factor=FMath::Pow(1.25f,float(Wheel))*(1+Delta*LensKey);
+            if(Ground && PictureNow.span>0.) {
+                const auto& Data=PictureNow.data;
+                Zoom=WatchLens::StepSiteZoom(PictureNow.span,Data["extent"].n(1800.),
+                    Data["narrowest"].n(50.),Data["widest"].n(40000.),Factor);
+            }
+            else Zoom=FMath::Clamp(Zoom*Factor,PictureNow.site>=0?.025f:.75f,PictureNow.site>=0?128.f:16.f);
+        }
+        if(!Modified && Key(EKeys::C)) {
             if(PictureNow.freeLook) Say(TEXT("Press R to return to the cue before taking an exposure."));
             else Capture();
         }
@@ -396,8 +425,9 @@ void ACoralHUD::TickWatchClock(float Delta)
             Rate=Rewinding?Speed:0;
             return;
         }
-        const double Target=Game.now+Rates[Rate]*Delta;
-        Game.autoCue(Target);
+        const double Limit=CellBoundary();
+        const double Target=FMath::Min(Game.now+Rates[Rate]*Delta,Limit<0.?wf::Day:Limit);
+        Game.autoCue(Target,Limit);
         Advance(Target);
     }
     if(int(Game.now/60)!=LastSave) SaveGame();
@@ -470,10 +500,20 @@ void ACoralHUD::DrawHUD()
     Elapsed+=Delta;
     Game.observing=Page==Screen::Feed;
     Game.width=Canvas->SizeX; Game.height=Canvas->SizeY;
+    if(Cells.QA) { RunCellsQA(); return; }
+    if(Cells.Settings) {
+        float Px,Py;
+        if(PlayerOwner->GetMousePosition(Px,Py)) { MX=Px/S; MY=Py/S; }
+        else MX=MY=-1;
+        Click=PlayerOwner->WasInputKeyJustPressed(EKeys::LeftMouseButton);
+        DrawCellSettings();
+        return;
+    }
     if(Starting) { Starting=false; BeginWatch(Resuming); }
+    else if(PumpCells()) { Click=false; MX=MY=-1; }
     else TickInput(Delta);
     // A paused exit or F9 restore can still refresh planning below.
-    if(Page!=Screen::Feed) Game.observing=false;
+    if(Page!=Screen::Feed) { Game.observing=false; FeedDrag={}; GimbalHeld=0; }
     if(Mission.Active) { DrawMission(Delta); return; }
     if(GalleryQA && GalleryProbe) return;
     if(Page!=Screen::Feed && ViewingAhead) ChangeSight(true);
@@ -544,12 +584,18 @@ void ACoralHUD::DrawHUD()
         Label(Resuming?TEXT("Replaying the watch"):TEXT("Preparing the exercise"),W/2,H/2-52,32,Paper,1,1);
         Label(Resuming?TEXT("Restoring decisions and imagery"):TEXT("Computing the satellite tracks and briefing"),W/2,H/2+13,18,Teal,0,1);
     }
+    if(Cells.Pending && Pending<0) {
+        Plate(W*.5f-207,H-160,414,42,6,Navy);
+        Label(Cells.Ticket["field"].s()=="ruling"?TEXT("White Cell ruling pending    /    Esc to skip"):TEXT("Exercise update in progress    /    Esc to skip"),W*.5f,H-149,16,Teal,2,1);
+    }
     if(!FullMap && Pending<0 && Elapsed<NotifyUntil && !(Page==Screen::Feed && Clean))
     {
         // Keep the outbrief's Review watch button visible after exporting.
-        const float NoticeTop=H-(Page==Screen::End?65.f:Page==Screen::Brief?101.f:134.f);
-        Fill(W/2-335,NoticeTop,670,42,Ink(0x0d1b28,.97));
-        Fill(W/2-335,NoticeTop,3,42,Teal);
-        Label(Notice,W/2,NoticeTop+11,16,Paper,1,1,632);
+        const bool End=Page==Screen::End;
+        const float NoticeTop=End?831.f:H-(Page==Screen::Brief?101.f:Page==Screen::Feed?185.f:134.f);
+        const float Left=End?W/2-216:W/2-335, Span=End?620:670;
+        Fill(Left,NoticeTop,Span,42,Ink(0x0d1b28,.97));
+        Fill(Left,NoticeTop,3,42,Teal);
+        Label(Notice,Left+Span/2,NoticeTop+11,16,Paper,1,1,Span-38);
     }
 }

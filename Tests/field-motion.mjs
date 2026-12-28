@@ -51,19 +51,42 @@ function checkCpp(rows) {
     for(const [i,row] of rows.entries()){
         const values=lines[i].split(' ').map(Number);
         assert.equal(values.length,9);
-        row.expected.forEach((v,k)=>assert.ok(Math.abs(values[k]-v)<1e-6,JSON.stringify({row,values,k})));
+        const [,roll,,t]=row.input;
+        row.expected.forEach((v,k)=>{
+            // Only the moving turn uses a 96-interval table in production.
+            const moving=t>roll-28 && t<roll-6;
+            const limit=moving && (k===4 || k===5) ? .0025 : moving && k===7 ? .004 : 1e-6;
+            assert.ok(Math.abs(values[k]-v)<limit,JSON.stringify({row,values,k,limit}));
+        });
     }
 }
+// Independent reference at fixed seconds before roll. Integrate the three
+// surveyed cubic curves with 65,536 equal parameter intervals, invert length
+// at smoothstep((28-seconds)/22) on the entire link and evaluate the tangent.
+// Rows are along/right (metres) and runway-relative heading (degrees).
+const taxiSeconds=[28,17,15,13,11,9,7,6];
+const taxi=[
+    [[36.42,-100,89.0946606],[37.2961606,-44.5554638,89.0946606],[37.5324804,-29.6008518,89.0946606],
+     [38.0398495,-15.6669629,79.2492487],[43.6468947,-5.32100025,43.8571982],
+     [51.2967375,-.82138007,16.9416843],[56.1735475,-.01146186,1.97311581],[56.84,0,0]],
+    [[-17.81,-109,89.44086617],[-17.0890206,-35.12186361,89.44086617],[-13.87034898,-15.79845191,58.19646491],
+     [.2053992,-4.05364632,24.45999722],[15.57693186,-.1792088,4.69006565],
+     [27.50636864,0,0],[34.11186591,0,0],[35,0,0]],
+    [[112,130.31,-47.6493807],[170.633442,65.5092154,-52.7846054],[181.985785,44.938456,-68.7269544],
+     [188.62983,23.9763441,-73.0154675],[196.879648,7.21954147,-46.6213976],
+     [209.184803,.7867778,-11.3725607],[216.949427,.00917578,-1.01259143],[218,0,0]]
+];
 function expected(field,roll,lift,t) {
     const smooth=x=>{let v=Math.min(1,Math.max(0,x));return v*v*(3-2*v);};
     const dt=t-lift,d=lift-roll;
     if(dt>=60)return [0,0,-1];
     if(t<roll) {
-        const q=smooth((t-roll+28)/22);
-        return [1,0,field,67,35-28*Math.sin(q*Math.PI),-68*(1-q),1.35,90*(1-q),-2];
+        const [x,y,yaw]=taxi[field][taxiSeconds.indexOf(roll-t)];
+        return [1,0,field,67,x,y,1.35,yaw,-2];
     }
     const elapsed=Math.max(0,dt);
-    const x=35+(dt<0?29*(t-roll)**2/d:29*d+58*dt+.25*dt*dt);
+    const origin=35+(taxi[field].at(-1)[0]-35)*(1-smooth((t-roll)/d));
+    const x=origin+(dt<0?29*(t-roll)**2/d:29*d+58*dt+.25*dt*dt);
     const height=1.35+5.7*(elapsed-2*(1-Math.exp(-elapsed/2)));
     const pitch=-2+5*smooth((dt+3)/5)-11*smooth((dt-2)/21);
     return [1,0,field,67,x,0,height,0,pitch];
@@ -89,7 +112,7 @@ function departures(world) {
         if(paths.has(key))assert.deepEqual(paths.get(key),ref);
         paths.set(key,ref);
         const before=ask('save').save;
-        const points=[roll-28,roll-17,roll-6,roll,lift-3,lift-.001,lift,lift+2,lift+5,lift+23,
+        const points=[...taxiSeconds.map(seconds=>roll-seconds),roll,roll+1,(roll+lift)/2,lift-3,lift-.001,lift,lift+2,lift+5,lift+23,
             lift+46,lift+54,lift+59.999,lift+60,lift+60.001];
         for(const t of points){
             const view=sample(t),flight=pose(view);
@@ -105,19 +128,20 @@ function departures(world) {
         assert.deepEqual(replay.camera,sample(lift+59.999).camera);
     }
     assert.equal(flights.size,5);assert.equal(late.size,3);
-    assert.equal(paths.size,20);assert.equal(rows.length,600);
+    assert.equal(paths.size,20);assert.equal(rows.length,880);
 }
 // The existing Metal Blue 07/13 and Traffic 01/03 controls record these
-// horizontal fields of view at 4K. Project the true rays from the common
-// pad at fixed zoom. This is target-centre travel, independent of camera
+// horizontal fields of view at 4K. Project the true rays from the Basa
+// holding point at fixed zoom. This is target-centre travel, independent of camera
 // sway, and is deliberately separate from the raster silhouette checks.
-const optics=new Map([[109,[10.2017479,114.306]],[173,[4.73770475,157.951]],
-    [23,[15.08161259,175.749]],[4573,[15.08161259,177.494]]]);
+const optics=new Map([[109,[10.2017479,155.887]],[173,[4.73770475,156.731]],
+    [23,[15.08161259,198.250]],[4573,[15.08161259,198.475]]]);
 function displacement(t,rows) {
     if(!optics.has(t))return;
     const [fov,control]=optics.get(t);
     const f=1920/Math.tan(fov*Math.PI/360);
-    const rays=rows.map(p=>[p.x-35,p.y+68,p.agl-1.35]);
+    const [x,y]=taxi[0][0];
+    const rays=rows.map(p=>[p.x-x,p.y-y,p.agl-1.35]);
     const distance=(a,b)=>{
         const cos=a.reduce((sum,v,i)=>sum+v*b[i],0)/(Math.hypot(...a)*Math.hypot(...b));
         return f*Math.tan(Math.acos(Math.min(cos,1)));

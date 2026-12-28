@@ -101,7 +101,7 @@ if(PreviewFrame==1) {
         OpenImageLibrary();
     }
 }
-if((N==2 || N==10) && !Press(Mouse,1,W-90,35)) return;
+if((N==2 || N==10) && !Press(Mouse,1,W-195,H-64)) return;
 if(N==11 && !Press(Mouse,1,Right-145,127)) return;
 if(N==12 && !Press(EKeys::Enter,1)) return;
 if(N==13 && !Press(Mouse,1,89,114)) return;

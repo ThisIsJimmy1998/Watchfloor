@@ -77,6 +77,7 @@ void Depot(const FBackdrop& W, FRandomStream& Dice, FVector Offset)
 }
 
 #include "Localities/StandPaint.inl"
+#include "Localities/StandDolly.inl"
 #include "Localities/ReefVerge.inl"
 #include "Localities/ReefArt.inl"
 
@@ -353,6 +354,49 @@ double Span(int Site)
     return SpanM[FMath::Clamp(Site,0,5)];
 }
 
+static wf::J OtherBasin(const wf::Camera& C)
+{
+    for(const auto& Other:C.data["neighbors"].items())
+    {
+        if(Other["part"].s()=="moving") continue;
+        const auto Key=Other["scene"].s();
+        if(C.key=="SUBS" ? (Key=="AMPHIB" || Key=="SORTIE") : Key=="SUBS") return Other;
+    }
+    return {};
+}
+
+static FVector BasinOrigin(const wf::J& Group)
+{
+    const auto Key=Group["scene"].s();
+    const FVector At(Group["dx"].n(),Group["dz"].n(),0.);
+    if(Key=="SUBS") return At;
+    return At+(Key=="AMPHIB"?FVector(50,289,0):FVector(90,-971,0));
+}
+
+wf::J FixedScene(const wf::Camera& C)
+{
+    // Both Hainan surveys include the entire distant coast. Keep a single
+    // one, centred on the fixed basin nearest the actual ground aim. The
+    // sortie's moving column is never a second harbour.
+    if(C.site==1)
+    {
+        const double X=C.data["panX"].n(),Y=C.data["panZ"].n();
+        const auto Other=OtherBasin(C);
+        if(Other.has())
+        {
+            const double East=Other["dx"].n(),South=Other["dz"].n();
+            const double D=East*East+South*South-2.*(East*X+South*Y);
+            // Resolve an exact bisector in the same direction from either cue.
+            if(D<0. || (D==0. && Other["scene"].s()=="SUBS")) return Other;
+        }
+    }
+    // MILITIA boats and dredgers share the shoal. Only the works have
+    // static geometry. Both fleets still animate on their own tracks.
+    if(C.site==2 && C.key=="MILITIA")
+        for(const auto& Other:C.data["neighbors"].items())
+            if(Other["scene"].s()=="DREDGE") return Other;
+    return C.data;
+}
 
 namespace
 {
@@ -502,7 +546,7 @@ void WestBasin(const FBackdrop& W,FRandomStream& Dice)
 
 #include "Localities/BankArt.inl"
 
-void FieldsOfView(FFlightWorld& W,const wf::Camera& C,FRandomStream& Dice,bool Review=false)
+void FieldsOfView(FFlightWorld& W,const wf::Camera& C,FRandomStream& Dice,const wf::J& Fixed,bool Review=false)
 {
     FCoastGrid Survey;
     FVector Delta=FVector::ZeroVector;
@@ -516,8 +560,18 @@ void FieldsOfView(FFlightWorld& W,const wf::Camera& C,FRandomStream& Dice,bool R
     }
     else if(C.site==1)
     {
-        if(C.key=="SUBS") Tile=5;
-        else Delta=C.key=="AMPHIB"?FVector(50,289,0):FVector(90,-971,0);
+        const auto Basin=Fixed["scene"].s(C.key.c_str());
+        if(Basin=="SUBS") Tile=5;
+        if(!Review)
+        {
+            Delta=BasinOrigin(Fixed);
+            const auto Far=Basin==C.key?OtherBasin(C):C.data;
+            if(Far.has())
+            {
+                const auto Origin=BasinOrigin(Far);
+                Survey.OtherBasinAt({Origin.X,Origin.Y});
+            }
+        }
     }
     else if(C.site==2)
     {
@@ -620,10 +674,7 @@ void FixedDetails(FFlightWorld& W,const wf::Camera& C,const wf::J& Scene,FRandom
             W.LoadModel(TEXT("delivery_tarp"),Stand+FVector(-22,-6,0),82,.92);
             for(int S:{-1,1})
             {
-                const auto Cart=Stand+FVector(14.,9.*S,.39);
-                W.Box(Cart,{3.14,1.36,.57},Surface(0xb19555));
-                W.Box(Cart+FVector(0,0,.43),{3.7,.48,.29},Surface(0x5d6558));
-                for(int D:{-1,1}) W.Box(Cart+FVector(0.,.68*D,-.13),{1.87,.25,.52},Surface(0x332e2a));
+                StandDolly(Art,Stand+FVector(14.,9.*S,0.));
             }
         }
     }
@@ -664,11 +715,17 @@ void FixedDetails(FFlightWorld& W,const wf::Camera& C,const wf::J& Scene,FRandom
             W.LoadModel(TEXT("reef_pump"),P+FVector(-116,1,3.26),16,.62);
             for(int I=0;I<4;++I) W.LoadModel(TEXT("freight_20"),P+FVector(-107.+I*6.8,-.5+1.7*I,3.34),14,.9);
         } else if(Kind=="dredger") {
+            // A MILITIA lens can steer across the shoal onto this work.
+            // Follow the translated fill, including when CCD adds boats
+            // before the dredgers in the scene's object list.
+            const auto* Fill=Rows.FindByPredicate([](const wf::J& Row){ return Row["kind"].s()=="fill"; });
+            if(!Fill) continue;
+            const FVector Outlet=Loc(*Fill,C.site)+FVector(-127.,1.,0.);
             FVector2D From(P.X,P.Y);
             for(int K=1;K<=32;++K)
             {
                 const double Alpha=K/32.;
-                FVector2D To(FMath::Lerp(P.X,513.,Alpha),FMath::Lerp(P.Y,151.,Alpha)+
+                FVector2D To(FMath::Lerp(P.X,Outlet.X,Alpha),FMath::Lerp(P.Y,Outlet.Y,Alpha)+
                     59.*FMath::Sin(UE_PI*Alpha));
                 Strip(Art,From,To,1.68,-2.38,1.0,0x49473d);
                 if(K%2==1) W.Sphere({To.X,To.Y,-1.76},{5.7,3.1,1.7},Surface(0xc49138));
@@ -678,8 +735,8 @@ void FixedDetails(FFlightWorld& W,const wf::Camera& C,const wf::J& Scene,FRandom
     }
 }
 
-// A wake is one hull-local mesh. The centreline of each transverse wave is
-// measurable in the image. Only the breaking water on either side is noisy.
+// One hull-local mesh. The centreline of each transverse wave remains
+// measurable as the crests heave and the shoulders spread into ripples.
 // Local +X is the bow. Use metres until the mesh boundary.
 struct FShipWake
 {
@@ -698,7 +755,8 @@ struct FShipWake
 
     double Range(double A,double B) { return A+(B-A)*Random.FRand(); }
 
-    void Vertex(FVector2D P,double Height,double Value,double Ridge=0.)
+    void Vertex(FVector2D P,double Height,double Value,double Ridge,
+                FVector2D Motion,FVector2D Centre)
     {
         const float Air=FMath::Clamp(float(Value),0.f,1.f);
         FLinearColor Tint=Air<.43f ? FMath::Lerp(Deep,Aerated,Air/.43f)
@@ -711,6 +769,10 @@ struct FShipWake
         // coherent while the unsteady bubbles on either side drift aft.
         V.UV0=FVector2D(Ridge,Air);
         V.UV1=P;
+        // All three vertices at a station move together sideways. This
+        // keeps the ribbon continuous even at the frayed ends of the wake.
+        V.UV2=Motion;
+        V.UV3=Centre;
         Section.SectionLocalBox+=V.Position;
     }
 
@@ -724,12 +786,18 @@ struct FShipWake
         {
             const auto S=Sample(double(I)/Steps);
             const double Width=FMath::Max(.003,S.HalfWidth);
-            const double Bright=S.Froth*(Transverse?Range(.92,1.12):Range(.77,1.17));
+            const double Bright=S.Froth*(Transverse?Range(.92,1.12):Range(.86,1.13));
             const double Edge=.053+Range(.001,.014);
             const uint32 K=Section.ProcVertexBuffer.Num();
-            Vertex(S.Point-Across*(Width*Range(.37,1.33)),Edge,Bright*Range(.08,.38));
-            Vertex(S.Point,Edge+Lift*Range(.74,1.15),Bright,Transverse?-1.:1.);
-            Vertex(S.Point+Across*(Width*Range(.45,1.24)),Edge,Bright*Range(.11,.47));
+            // At the propellers and bow, pin the wash to the waterline.
+            // At transverse crests pin the measured centreline in plan.
+            const double Free=Transverse ? FMath::SmoothStep(0.,4.,FMath::Abs(S.Point.Y))
+                                         : FMath::SmoothStep(0.,.13,double(I)/Steps);
+            const double Swing=Free*FMath::Min(1.18,.32*Width);
+            const FVector2D Motion(Transverse?-Swing:Swing,Lift);
+            Vertex(S.Point-Across*(Width*Range(.53,1.21)),Edge,Bright*Range(.08,.38),0.,Motion,S.Point);
+            Vertex(S.Point,Edge+Lift*Range(.74,1.15),Bright,Transverse?-1.:1.,Motion,S.Point);
+            Vertex(S.Point+Across*(Width*Range(.52,1.15)),Edge,Bright*Range(.11,.47),0.,Motion,S.Point);
             if(I)
                 for(uint32 J=K;J<K+2;++J)
                     Section.ProcIndexBuffer.Append({J-3,J,J-2,J-2,J,J+1});
@@ -742,7 +810,7 @@ struct FShipWake
         Section.ProcVertexBuffer.Reserve(5184);
         Section.ProcIndexBuffer.Reserve(19968);
         const double V=Kn*.514444;
-        const double Wave=2.*UE_PI*V*V/9.80665;
+        const double Wave=WatchWake::Wavelength(V);
         const double Power=FMath::Clamp(V/FMath::Sqrt(9.80665*Length)*3.7,.09,1.);
         const double WakeLength=Towed ? .68*Length : FMath::Clamp(V*(19.+Beam*.76),.26*Length,10.*Length);
         const double Stern=-.488*Length;
@@ -766,7 +834,7 @@ struct FShipWake
                     const double Shoulder=FMath::Min(.52,2.15*U);
                     const double HullWidth=Towed ? .5*FMath::Sqrt(FMath::Max(0.,4.*U*(1.-U))) : Shoulder;
                     const double Out=Hull ? HullWidth*Beam : FMath::Max(Shoulder*Beam,U*Length*Slope);
-                    const double Y=Out+Beam*(Offset+Range(-.04,.04)+.046*FMath::Sin(U*29.+Surf));
+                    const double Y=Out+Beam*(Offset+Range(-.017,.017)+.042*FMath::Sin(U*29.+Surf));
                     const double Fall=(1.-.92*T)*(1.-.54*T);
                     const double Radius=Beam*(Hull ? .134 : .178)*(.3+.7*Power)*(1.-T*T);
                     const double Spray=Hull ? .92 : .67+.25*FMath::Cos(U*45.+Surf);
@@ -791,7 +859,7 @@ struct FShipWake
                 const double U=Start+Span*T;
                 const double Drift=U*.11*FMath::Sin(9.*U+Phase);
                 const double Eddy=.081*FMath::Sin(36.*U+Bend)+.042*FMath::Cos(77.*U+Bend);
-                const double Y=Beam*(Lane*(.73+1.21*U)+Drift+Eddy+Range(-.045,.045));
+                const double Y=Beam*(Lane*(.73+1.21*U)+Drift+Eddy+Range(-.019,.019));
                 const double Fall=(1.-.77*U)*(1.-.49*U);
                 const double Radius=Beam*(Core ? .39 : .218)*(.37+.63*Power)*(1.-T*T);
                 const double Intensity=(Towed ? .29 : .39+.56*Power)*Fall*(Core ? .98 : .62);
@@ -804,7 +872,7 @@ struct FShipWake
         {
             const double Aft=(.42+I)*Wave;
             const double Extent=FMath::Min(.82*Beam+.185*Aft,Beam*1.62+Wave*.21)*Range(.81,1.12);
-            const double Strength=(.36+.40*Power)*FMath::Exp(-.373*I);
+            const double Strength=(.36+.40*Power)*FMath::Exp(-.316*I);
             const double Width=FMath::Min(.121*Wave,.366*Beam);
             const double Gust=Phase+I*2.39;
             const double Skew=.13*FMath::Sin(Gust);
@@ -812,17 +880,24 @@ struct FShipWake
             Ribbon(40,true,.064+.16*Power,[&](double T)
             {
                 const double S=2.*T-1., Edge=FMath::Abs(S);
-                const double Curl=FMath::Min(.21*Wave,.44*Extent)*S*S;
-                // Wind shear breaks the two shoulders independently. The
-                // centre stays at the original simulated wavelength.
+                // Sweep the outboard lips aft, a little more steeply on
+                // the lee side. Both the offset and its derivative vanish
+                // at the measured centreline, even during a speed change.
+                const double Curl=FMath::Min(.46*Wave,.61*Extent)*S*S*(1.24-.24*Edge+Skew*S);
+                // Break each shoulder into isolated spilling sections.
+                // Thin and dim the gaps together to avoid a continuous
+                // line across both propeller trails as the waves decay.
                 const double Churn=.61*FMath::Cos(13.*S+Gust)+.39*FMath::Sin(29.*S-Gust);
-                const double Erode=FMath::SmoothStep(.04,.72,Edge*(1.+.087*I));
-                const double Froth=1.-Erode*(1.-FMath::SmoothStep(-.42,.52,Churn));
-                const double X=Stern-Aft-Curl+Edge*Width*(.39*Churn+Range(-.48,.48));
-                return FSample{{X,S*Extent*(1.+Skew*S)},Width*(1.-S*S)*(.2+.8*Froth),
+                const double Erode=FMath::SmoothStep(.045,.47,Edge*(1.+.092*I));
+                const double Froth=1.-Erode*(1.-FMath::SmoothStep(-.21,.51,Churn));
+                const double X=Stern-Aft-Curl+Edge*Width*(.39*Churn+Range(-.19,.19));
+                return FSample{{X,S*Extent*(1.+Skew*S)},Width*(1.-S*S)*(.035+.965*Froth),
                     Strength*(1.-Edge*.72)*Froth};
             });
         }
+        // M_Wake displaces vertices by up to 118 cm in plan and 11 cm in
+        // height. Keep moving tips in the culling bounds as the view pans.
+        Section.SectionLocalBox=Section.SectionLocalBox.ExpandBy(FVector(122.,122.,12.));
     }
 };
 
@@ -844,6 +919,7 @@ struct FContact
     TWeakObjectPtr<UMaterialInstanceDynamic> Froth;
     double WakeSpeed=0.;
     FVector WakeScale=FVector::OneVector;
+    WatchWake::Current WakeCurrent;
     uint64 Seen=0;
     void Release()
     {
@@ -1008,7 +1084,9 @@ void Place(FContactLayer& Layer,const wf::Camera& C,const wf::J& O,const FString
             const auto* Hull=Body->GetProcMeshSection(0);
             if(!Hull) return;
             const FVector Bounds=Hull->SectionLocalBox.GetSize()*Scale*.01;
-            const FShipWake Water(GetTypeHash(ID),Bounds.X,Bounds.Y,Kn,Kind=="pen");
+            const uint32 Seed=GetTypeHash(ID);
+            const FShipWake Water(Seed,Bounds.X,Bounds.Y,Kn,Kind=="pen");
+            Contact.WakeCurrent=WatchWake::Flow(Bounds.X,Seed,Kind=="pen");
             auto* Wake=Contact.Crests.Get();
             if(!Wake)
             {
@@ -1047,6 +1125,7 @@ void Place(FContactLayer& Layer,const wf::Camera& C,const wf::J& O,const FString
             // The shader's noise bands each repeat after exactly 256 m.
             const double Phase=WatchWake::Travel(C.data["t"].n());
             Contact.Froth->SetScalarParameterValue(TEXT("WashTravel"),float(Phase));
+            Contact.Froth->SetScalarParameterValue(TEXT("WashCurrent"),float(Contact.WakeCurrent.At(C.data["t"].n())));
         }
     }
 }
@@ -1059,15 +1138,16 @@ void ReviewCoast(FFlightWorld& W,int Tile)
     C.site=Tile==5?1:Tile;
     if(Tile==5) C.key="SUBS";
     FRandomStream Dice(3780+C.site);
-    FieldsOfView(W,C,Dice,true);
+    FieldsOfView(W,C,Dice,C.data,true);
 }
 
 void Populate(FFlightWorld& W,const wf::Camera& C)
 {
     if(!W.Root()) return;
     FRandomStream Dice(3780+C.site);
-    FieldsOfView(W,C,Dice);
-    FixedDetails(W,C,C.data,Dice);
+    const auto Fixed=FixedScene(C);
+    FieldsOfView(W,C,Dice,Fixed);
+    FixedDetails(W,C,Fixed,Dice);
     for(auto& Neighbour:C.data["neighbors"].items())
         if((C.site==0 && (Neighbour["scene"].s()=="RADARS" || Neighbour["scene"].s()=="FIGHTERS")) ||
            (C.key=="BARRIER" && Neighbour["scene"].s()=="BARRIER"))

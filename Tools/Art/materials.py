@@ -115,6 +115,22 @@ float2 q1 = (p.xy + p.z*float2(.37, .95)) * float2(2.2,.24);
     grit = custom(shared + """
 return float3(mottling,streak,fine);
 """, -570, -845, Plan=plan, Lift=elev, PointWS=pos)
+    # The sheet pitch follows the building, even across a rotated hip.
+    # Integrate over the pixel footprint so ribs disappear before aliasing.
+    roof = custom("""
+if (Optical<.5 || abs(Kind.x-8.)>.1) return float3(0.,0.,0.);
+float2 ridge=float2(cos(Kind.y),sin(Kind.y));
+float across=dot(PointWS.xy*.01,ridge);
+float width=max(.0001,fwidth(across));
+float rib=across*(6.2831853/.152);
+float wave=1.-smoothstep(.018,.078,width);
+float fold=abs(frac(across/.912+.5)-.5)*.912;
+float lap=(1.-smoothstep(.006,.017+width,fold))*min(1.,.04/width);
+float roll=frac(.618034*floor(across/.912))-.5;
+float panel=roll*(1.-smoothstep(.18,.46,width));
+float gain=.13*panel-.27*lap+.095*wave*cos(rib);
+return float3(gain,.215*wave*sin(rib)*ridge);
+""", -310, -875, PointWS=pos, Kind=uv, Optical=optical)
     leaves = custom("""
 float3 p = (Lift.y>.5) ? float3(Plan.xy,Lift.x) : PointWS.xyz*.01;
 float2 twigs = float2(.72*p.x-.69*p.y+.47*p.z,.69*p.x+.72*p.y+.86*p.z);
@@ -134,6 +150,58 @@ return saturate(density);
 float wear = .22*Grain.x + .23*Grain.y + .17*Grain.z;
 float wet = Rain*saturate(.77 + .56*Grain.x);
 float3 pigment = Tint.rgb;
+// Profiled roofs, painted fixed equipment and architectural glazing.
+// The regular lattice vanishes with distance, leaving the low-frequency
+// run-off pattern. Never apply this to signal emitters or moving models.
+if (Optical>.5 && abs(Kind.x-8.)<.1) {
+    float oxide=smoothstep(.11,.48,.87*Grain.x+.61*Grain.y+.20*Grain.z);
+    float age=saturate((Matte-.39)*2.65);
+    float weathered=1.+Sheet.x+.28*Grain.x+.19*Grain.y+.11*Grain.z;
+    return saturate(pigment*weathered*(1.-.19*wet)*(1.-float3(.15,.29,.39)*age*oxide));
+}
+if (Optical>.5 && abs(Kind.x-4.)<.1 && Lift.y<.5) {
+    if (Matte<.365) {
+        float3 face=cross(ddx(World.xyz),ddy(World.xyz));
+        float angle=abs(dot(face,ToEye.rgb))*rsqrt(max(1e-12,dot(face,face)));
+        float sky=smoothstep(-.29,.48,ToEye.z);
+        float fresnel=pow(1.-saturate(angle),4.);
+        float3 tint=lerp(float3(.019,.024,.021),float3(.102,.158,.209),sky);
+        return saturate(pigment*(.85+.12*Grain.x)+tint*(.17+fresnel*.75));
+    }
+    float3 dp=cross(ddx(World.xyz),ddy(World.xyz));
+    float vertical=1.-saturate(abs(dp.z)*rsqrt(max(1e-12,dot(dp,dp))));
+    float2 metres=World.xy*.01;
+    float drip=sin(dot(metres,float2(3.43,2.74)))+.46*sin(dot(metres,float2(12.33,-9.6)));
+    float damp=vertical*smoothstep(.20,.80,.39*drip+.56*Grain.x+.25*Grain.y);
+    return saturate(pigment*(1.+wear-.18*wet)*(1.-float3(.16,.18,.21)*damp*smoothstep(.52,.81,Matte)));
+}
+// Ground equipment and fixed installations. Project differential
+// weathering in local metres so orbiting or animating a mesh never
+// slides the finish. Ignore lights, wind-driven parts and terrain.
+if (Optical>.5 && Lift.y>.5 && (abs(Kind.x-7.)<.1 || abs(Kind.x)<.1)) {
+    float3 d=cross(ddx(World.xyz),ddy(World.xyz));
+    float3 n=d*rsqrt(max(1e-12,dot(d,d)));
+    float facing=saturate(abs(dot(n,ToEye.rgb)));
+    if (Matte<.245 && Kind.y<.48) {
+        // Polished, dark lenses and building glazing in the source mesh.
+        float glint=pow(1.-facing,4.);
+        float sky=smoothstep(-.38,.22,ToEye.z);
+        float dark=1.-smoothstep(.12,.42,dot(pigment,float3(.213,.715,.072)));
+        float3 reflection=lerp(float3(.04,.048,.034),float3(.121,.179,.231),sky);
+        return saturate(pigment*(.94+.08*Grain.z)+reflection*dark*(.11+glint*.93));
+    }
+    float thickness=length(fwidth(float3(Plan.xy,Lift.x)));
+    float fine=1.-smoothstep(.02,.44,thickness);
+    float side=1.-abs(n.z);
+    float upward=abs(n.z)*smoothstep(.17,.92,Lift.x);
+    float spray=(1.-smoothstep(.14,.94,Lift.x+.31*Grain.x+.126*Grain.y))*side;
+    float runoff=side*smoothstep(.17,.45,.83*Grain.y+.30*Grain.x);
+    float patina=saturate(.8*(Matte-.25)+.31*Kind.y);
+    float3 dust=float3(.129,.10,.074)*smoothstep(-.32,.17,Grain.x+.43*Grain.y);
+    pigment=lerp(pigment,dust,patina*(.46*spray+.13*upward)*(1.-.7*wet));
+    pigment*=1.-patina*runoff*float3(.19,.26,.31);
+    pigment*=1.+fine*(.15*Grain.z+.06*Grain.y);
+}
 // WatchArt's negative surface IDs belong exclusively to model-space
 // aircraft and ships. All detail follows the parent through a heading
 // change. Suppress optical paint in the IR and active radar channels.
@@ -170,7 +238,11 @@ if (Optical>.5 && Kind.x<-.5 && Lift.y>.5) {
         float2 cell=floor(tile);
         float panelTint=frac(dot(cell,float2(.754877,.56984)))-.5;
         float panel=panelTint*(1.-smoothstep(.02,.075,px));
-        float gain=1.+.085*Grain.x+.047*Grain.y+.075*Grain.z+.061*panel;
+        // Airflow streaks at lower panel edges and subtle differences in
+        // oxide and replacement lacquer, filtered as the panels recede.
+        float streak=fade.y*smoothstep(.09,.34,-Grain.y+.18*Grain.x);
+        float drain=streak*exp(-abs(dist.y)*47.)*saturate(.5+Grain.z);
+        float gain=1.+.085*Grain.x+.047*Grain.y+.075*Grain.z+.061*panel-.12*drain;
         gain*=1.-.21*max(cut.x,cut.y)+.105*max(lip.x,lip.y);
         return saturate(pigment*gain*(1.-.16*wet));
     }
@@ -191,7 +263,8 @@ if (Optical>.5 && Kind.x<-.5 && Lift.y>.5) {
     float dirt=smoothstep(.14,.46,Grain.y+.20*Grain.x)*service*(top ? .24 : 1.);
     float tide=1.-smoothstep(.17,1.24,p.z+.24*Grain.y+.12*Grain.z);
     float salt=saturate(1.-abs(p.z-.67-.16*Grain.x)*3.1);
-    float gain=1.+.14*Grain.x+.095*Grain.z+detail*usePaint*(.10*plate-.26*weld+.12*bead);
+    float runoff=detail*exp(-joint.x*7.1)*smoothstep(-.2,.33,Grain.y+.33*Grain.z);
+    float gain=1.+.14*Grain.x+.095*Grain.z+detail*usePaint*(.10*plate-.26*weld+.12*bead-.086*runoff);
     pigment*=gain*(1.-.16*wet);
     if(!top) {
         pigment*=1.-float3(.15,.24,.29)*dirt*usePaint;
@@ -241,7 +314,7 @@ if (Kind.x > 4.5 && Kind.x < 5.5) {
     }
 }
 return saturate(pigment*(1. + wear - .24*wet));
-""", -490, Tint=paint, Grain=grit, Rain=rain, Kind=uv, Lift=elev, Patch=leaves, World=pos,
+""", -490, Tint=paint, Grain=grit, Sheet=roof, Rain=rain, Kind=uv, Lift=elev, Patch=leaves, World=pos,
                 Plan=plan, ToEye=eye, Matte=(paint,'A'), Optical=optical, FramePixels=node('ViewSize',2050),
                 HainanCanopy=node('ScalarParameter',2250,parameter_name='HainanCanopy',default_value=0.)), prop.MP_BASE_COLOR)
     link(custom("""
@@ -255,8 +328,13 @@ if(Optical>.5 && Kind.x<-.5 && Lift.y>.5) {
     float tide=1.-smoothstep(.17,1.24,Lift.x+.24*Grain.y+.12*Grain.z);
     return clamp(Matte+.105*Grain.y+.083*Grain.z-.22*Rain-.19*tide,.14,.97);
 }
+if(Optical>.5 && ((abs(Kind.x-4.)<.1 && Matte<.365) ||
+    (Lift.y>.5 && (abs(Kind.x-7.)<.1 || abs(Kind.x)<.1) && Matte<.245 && Kind.y<.48)))
+    return clamp(Matte*.78+.038*Grain.y-.10*Rain,.09,.31);
+if(Optical>.5 && abs(Kind.x-8.)<.1)
+    return clamp(Matte-.13*Sheet.x+.14*Grain.x+.09*Grain.z-.34*Rain,.14,.97);
 return clamp(Matte + .14*Grain.z + .17*Grain.y - Rain*.29,.09,.98);
-""", -240, scalar=True, Matte=(paint, 'A'), Grain=grit, Rain=rain, Kind=uv,
+""", -240, scalar=True, Matte=(paint, 'A'), Sheet=roof, Grain=grit, Rain=rain, Kind=uv,
                 Lift=elev, Optical=optical), prop.MP_ROUGHNESS)
     link(custom('return saturate(Kind.y);', 25, scalar=True, Kind=uv), prop.MP_METALLIC)
     link(custom("""
@@ -277,9 +355,14 @@ if(Optical>.5 && Kind.x<-.5 && Lift.y>.5) {
 }
 if (Kind.x>4.5 && Kind.x<5.5 && Lift.y>1.5)
     return Face*normalize(float3(.14*Grain.zy,1.));
+if(Optical>.5 && abs(Kind.x-8.)<.1)
+    return normalize(float3(Sheet.yz+.056*Grain.zy,1.));
+if(Optical>.5 && ((abs(Kind.x-4.)<.1 && Matte<.365) ||
+    (Lift.y>.5 && (abs(Kind.x-7.)<.1 || abs(Kind.x)<.1) && Matte<.245 && Kind.y<.48)))
+    return normalize(float3(.008*Grain.zy,1.));
 float2 leafSlope = Kind.x>4.5 && Kind.x<5.5 ? .92*Patch.xy : float2(0.,0.);
 return normalize(float3(Grain.zy*.13+Grain.xx*.026+leafSlope,1.));
-""", 470, Grain=grit, Kind=uv, Patch=leaves, Lift=elev, Optical=optical, Face=node('TwoSidedSign',1660)),
+""", 470, Grain=grit, Sheet=roof, Matte=(paint,'A'), Kind=uv, Patch=leaves, Lift=elev, Optical=optical, Face=node('TwoSidedSign',1660)),
          prop.MP_NORMAL)
     link(custom("""
 float strength = .62+.72*Rain;
@@ -329,15 +412,32 @@ def land():
     furrows, harvest = runpy.run_path(str(Path(__file__).with_name('farmland.py')))['cultivated']()
     farm = custom(furrows, -1410, -830, PointWS=pos, Kind=uv, GridWS=overlay['GridWS'],
                   Survey=overlay['Survey'], MapCoord=overlay['MapCoord'])
+    # The terrain survey and raised pavement share this material but have
+    # different instances. Keep calibration, IR, roads and all site art out.
+    optical = node('ScalarParameter', 1320, -2930, parameter_name='OpticalPaint', default_value=1.)
+    soil = custom("""
+bool basa = abs(GridWS.x+1536.)<.5 && abs(GridWS.y+3072.)<.5;
+bool palawan = abs(GridWS.x+2048.)<.5 && abs(GridWS.y+2048.)<.5;
+bool guam = abs(GridWS.x+752.)<.5 && abs(GridWS.y+1512.)<.5;
+if (!(basa || palawan || guam) || Optical<.5 || Amount<=0. ||
+    Kind.x<.99 || Kind.x>2.01 || abs(Kind.y)>1.01) return float3(0.,0.,0.);
+// The RGB mosaic at Basa still contains older access lanes and roof prints
+// in the grass beyond the 03 threshold. Fade within the approach lights.
+float2 metres = .01*PointWS.xy;
+float endGrass = smoothstep(2660.,2820.,metres.x)*(1.-smoothstep(3150.,3350.,metres.x));
+endGrass *= 1.-smoothstep(92.,135.,abs(metres.y));
+return float3(1.,smoothstep(1.,2.,Kind.x),basa?endGrass:0.);
+""", -1210, -2070, GridWS=overlay['GridWS'], Amount=overlay['Amount'],
+                  Optical=optical, Kind=uv, PointWS=pos)
     def scan(channel):
         return {name:scans[name+channel] for name in ('Apron','Meadow','Road')}
     shared = """
 float2 p = PointWS.xy*.01;
-float2 soil = float2(.862*p.x + .504*p.y, -.504*p.x + .862*p.y);
+float2 soilAxes = float2(.862*p.x + .504*p.y, -.504*p.x + .862*p.y);
 float2 wheel = p*float2(.032,1.7);
-float2 gravel = soil + float2(p.y*.28,p.x*.15);
+float2 gravel = soilAxes + float2(p.y*.28,p.x*.15);
 float2 upland = float2(.353*p.x-.936*p.y,.936*p.x+.353*p.y);
-""" + noise('regional','soil*.019') + noise('swath','upland*.058') + """
+""" + noise('regional','soilAxes*.019') + noise('swath','upland*.058') + """
 // Warp the middle and smaller frequency bands to avoid square patches.
 // Tighter spatial warping on coral prevents the dry pigment appearing
 // as long liquid streaks over reclaimed land in a close sensor view.
@@ -356,7 +456,19 @@ float shade = 1. + .17*regional + .1*clumps + .18*fleck + .14*pores;
 float bump = .35*fleck + .33*pores;
 float pixel = max(.0001, length(fwidth(p)));
 float fine = 1.-smoothstep(.19,1.,pixel);
-if (Kind.x<.5) {
+if (Soil.x>.5) {
+    // The same 14 m triangle can span vegetation and a dry river bar.
+    // Cross-fade on the interpolated cover instead of switching the whole
+    // lighting response at the midpoint of each triangle.
+    float stone = Soil.y;
+    float root = .26*swath+.33*brush+.22*clumps+.40*reed+.46*blades+.11*rowTone;
+    float grains = .14*swath+.27*clumps+.24*reed+.41*fleck+.26*pores;
+    shade += .08*regional + lerp(root,grains,stone);
+    shade -= .14*smoothstep(.13,.43,brush+.42*reed+.19*swath);
+    bump += lerp(.46*fleck+.44*pores+.54*reed+.37*blades+.22*brush,
+                 .68*fleck+.28*clumps+.22*reed,stone)+Farm.y;
+    wet *= lerp(.39,.82,stone);
+} else if (Kind.x<.5) {
     // Uneven cast concrete, dark joint sealant and marginal spalling.
     float2 cell = p/5.;
     float2 edge = abs(frac(cell+.5)-.5)*5.;
@@ -385,7 +497,7 @@ if (Kind.x<.5) {
     bump += .52*fleck + .6*pores + .67*reed + .45*blades + .31*brush;
     // Subdivide mapped agricultural cover into irregular bunded fields.
     // Boundaries and furrows are synthetic detail below the source resolution.
-    float2 track = soil + float2(4.2*regional+.53*brush,6.7*regional+.26*swath);
+    float2 track = soilAxes + float2(4.2*regional+.53*brush,6.7*regional+.26*swath);
     float strip = floor(track.x/107.);
     float2 uvLot = float2(track.x/107.,track.y/(29.+18.*frac(strip*.478))+strip*.713);
     float2 lot = floor(uvLot);
@@ -460,10 +572,17 @@ if (Kind.y < -1.5 && Kind.x>1.5 && Kind.x<3.5) {
     wet += Rain*visible*(.18*contact-.09*margin);
 }
 return float3(max(.18,shade),saturate(wet),bump);
-""", -510, -860, PointWS=pos, Kind=uv, Rain=rain, Farm=farm, GridWS=overlay['GridWS'])
+""", -510, -860, PointWS=pos, Kind=uv, Rain=rain, Farm=farm, Soil=soil, GridWS=overlay['GridWS'])
     link(custom("""
 float3 dry = Tint.rgb * Finish.x;
-if (Kind.x>1.5 && Kind.x<2.5 && Kind.y>1.5) {
+if (Soil.x>.5) {
+    float m = clamp(dot(Meadow.rgb,float3(.22,.71,.07))/.148,.30,1.83);
+    float3 turf = dry*float3(.68,.78,.62);
+    float seed = saturate(.63+.47*(Finish.x-1.)+.25*(m-1.));
+    float3 lawn = lerp(float3(.070,.111,.043),float3(.210,.162,.082),seed);
+    turf = lerp(turf,lawn*Finish.x,saturate(Kind.y)*.84);
+    dry = lerp(turf,dry,Soil.y)*(1.+(.39-.18*Soil.y)*(m-1.));
+} else if (Kind.x>1.5 && Kind.x<2.5 && Kind.y>1.5) {
     float mineral = 1.-smoothstep(.61,.94,Finish.x);
     dry *= lerp(float3(1.,1.,1.),float3(1.07,.85,.78),mineral);
     float greenCover = smoothstep(.10,.91,Kind.y-2.+.43*(.97-Finish.x));
@@ -502,10 +621,12 @@ float strength = Amount*MapCoord.z*(1.-.91*wetEdge)*(1.-.43*paved);
 if (Kind.y>0. && Kind.y<1.5) {
     // Eliminate duplicate taxiways where hand-graded concrete is a few
     // metres from the laser returns. Preserve darker grass and drainage.
-    strength*=lerp(.61,.89,smoothstep(.86,.91,Amount));
-    strength*=1.-.95*smoothstep(.068,.21,min(Survey.r,Survey.b));
+    float suppress = lerp(.61,.89,smoothstep(.86,.91,Amount))*
+        (1.-.95*smoothstep(.068,.21,min(Survey.r,Survey.b)));
+    strength*=lerp(1.,suppress,Soil.x>.5?smoothstep(0.,.06,Kind.y):1.);
 }
 float closeGround = (Kind.x>.5 && Kind.x<1.5) ? detail : 0.;
+if (Soil.x>.5) closeGround = detail*(1.-.46*Soil.y);
 float scanned = clamp(dot(Meadow.rgb,float3(.22,.71,.07))/.148,.24,2.);
 localPattern*=1.+closeGround*.20*(scanned-1.);
 dry = lerp(dry,pigment*localPattern,strength);
@@ -525,12 +646,12 @@ if (Kind.x>1.5 && Kind.x<2.5 && Kind.y>1.5) {
     dry *= (1.+clamp(Finish.x-1.,-.52,.48)*(.09+.21*fines));
     dry *= float3(.91,.956,1.018);
 }
-if (Kind.x>.5 && Kind.x<1.5 && Kind.y>0.) {
+if (Kind.x>.5 && (Kind.x<1.5 || Soil.x>.5) && Kind.y>0.) {
     // Only airfield turf has a positive drying coefficient. Let interrupted
     // mowing passes and bleached margins survive underneath survey colour.
     float2 ground = .01*PointWS.xy;
 """ + noise('cut', 'ground*float2(.0062,.026)') + noise('stubble', 'ground*float2(.021,.161)') + """
-    float mown = smoothstep(0.,.024,Kind.y)*(1.-smoothstep(1.4,7.,footprint));
+    float mown = smoothstep(0.,.024,Kind.y)*(1.-smoothstep(1.4,7.,footprint))*(1.-Soil.y);
     // Broad mower lanes keep their scale in world metres. Short
     // brush marks break up their edges in the near shoulder.
     float track = ground.y+1.7*cut+.44*stubble+.071*Finish.z;
@@ -571,7 +692,34 @@ if (Kind.x>.5 && Kind.x<1.5 && Kind.y>0.) {
         dry += float3(-1.,.29726,0.)*shift;
     }
 }
-""" + harvest + rock + """
+float3 soilBase = dry;
+""" + harvest + """
+if (Soil.x>.5) {
+    // Continue the silt colour across mixed cover. The legacy all-rock
+    // gravel flag alone showed the outline of individual survey triangles.
+    dry = lerp(dry,soilBase,smoothstep(1.12,1.65,Kind.x));
+    float3 luma = float3(.2126,.7152,.0722);
+    float light = dot(dry,luma);
+    float pale = smoothstep(.14,.40,dot(Survey.rgb,luma))*
+        (1.-smoothstep(.055,.20,abs(Survey.g-Survey.r)))*MapCoord.z;
+    float sediment = smoothstep(.04,.12,-Kind.y)*Soil.y*pale;
+    dry = lerp(dry,light*float3(1.055,1.005,.804),.56*sediment);
+    // Shoulder the high albedo of sunlit bare soil. Keep the local
+    // variation of the scans, including finer grains above the knee.
+    float excess = max(0.,light-.18);
+    float diffuse = light-excess+excess/(1.+2.35*excess);
+    float grit = clamp(.10*(scanned-1.)+.073*(Finish.x-1.),-.13,.13);
+    dry *= lerp(1.,diffuse/max(.001,light)*(1.+detail*grit),pale);
+    if (Soil.z>0.) {
+        // Preserve greener strips and blend old built footprints into the
+        // mown approach. Physical runway markings use the pavement instance.
+        float leaf = smoothstep(.035,.23,(Survey.g-Survey.r)/max(.025,Survey.g));
+        float3 grass = lerp(float3(.100,.112,.052),float3(.058,.098,.036),leaf);
+        float grain = clamp(.92+.48*(Finish.x-1.)+.30*(scanned-1.),.56,1.44);
+        dry = lerp(dry,grass*grain,Soil.z*(.994-.30*leaf)*MapCoord.z);
+    }
+}
+""" + rock + """
 // At the two Bautista thresholds integrate the nominal 1.78 m stripe
 // width across a pixel. Work on both faces so subpixel coverage does
 // not depend on which side of the painted edge wins the depth test.
@@ -602,7 +750,7 @@ float contact = (1.-Shelter.r)*ShadeCoord.z*ShadeWeight;
 dry *= 1.-float3(.92,.87,.79)*contact;
 """ + ramp + """
 return saturate(dry*lerp(float3(1.,1.,1.),float3(.54,.58,.65),Finish.y));
-""", -430, Tint=paint, Finish=surface, Kind=uv, PointWS=pos, Farm=farm, **overlay, **scan('Color')), prop.MP_BASE_COLOR)
+""", -430, Tint=paint, Finish=surface, Kind=uv, PointWS=pos, Farm=farm, Soil=soil, **overlay, **scan('Color')), prop.MP_BASE_COLOR)
     link(custom("""
 float r = Kind.x<.5?Apron.r:Kind.x<2.5?Meadow.r:Road.r;
 if (Kind.x>1.5 && Kind.x<2.5 && Kind.y>1.5) r=Apron.r;
@@ -624,9 +772,10 @@ float det = a.x*b.y - a.y*b.x;
 float2 g = float2(b.y*slope.x-a.y*slope.y,a.x*slope.y-b.x*slope.x) * sign(det) / max(.03,abs(det));
 float2 textureSlope = Kind.x<.5?Apron.xy:Kind.x<2.5?Meadow.xy:Road.xy;
 if (Kind.x>1.5 && Kind.x<2.5 && Kind.y>1.5) textureSlope=Apron.xy;
-float2 normalSlope = textureSlope*(Kind.x>3.5?.07:Kind.x<1.5?.61:.38);
+float slopeGain = Kind.x>3.5?.07:Kind.x<1.5?.61:.38;
+float2 normalSlope = textureSlope*(Soil.x>.5?lerp(.57,.38,Soil.y):slopeGain);
 return normalize(float3(normalSlope+clamp(-g*(1.7-.68*Finish.y),-.31,.31),1.));
-""", 370, PointWS=pos, Finish=surface, Kind=uv, **scan('Slope')), prop.MP_NORMAL)
+""", 370, PointWS=pos, Finish=surface, Kind=uv, Soil=soil, **scan('Slope')), prop.MP_NORMAL)
     finish()
 
 

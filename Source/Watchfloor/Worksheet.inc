@@ -29,6 +29,10 @@ struct FWatchRulerView {
 struct FWatchDesk {
     TMap<FString,FWatchFinding> Findings;
     TMap<FString,FWatchDraft> Drafts;
+    // Replay cannot expose or replace the analyst's live, unfiled edits.
+    FWatchFinding Historical;
+    FWatchDraft HistoricalDraft;
+    double SheetTime=-1;
     FString Directory, ImageID, Subject, ViewingReport, LastDraft;
     int Observation=0, Tab=0, Scroll=0, CiteOffset=0, HistoryOffset=0, ReportIndex=0;
     bool Fixing=false, Keys=false, Dismissing=false;
